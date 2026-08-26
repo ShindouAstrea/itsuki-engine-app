@@ -1,0 +1,85 @@
+{
+  // Ctrl+Shift+P > "Tasks: Run Task" (o Ctrl+Shift+B para la de compilar).
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Levantar emulador Android",
+      "detail": "Sin esto no hay dispositivo Android al que compilar",
+      "type": "shell",
+      "command": "flutter emulators --launch Pixel_4",
+      "problemMatcher": []
+    },
+    {
+      "label": "Ver dispositivos",
+      "type": "shell",
+      "command": "flutter devices",
+      "problemMatcher": []
+    },
+    {
+      "label": "Analizar",
+      "type": "shell",
+      "command": "flutter analyze",
+      "group": "test",
+      "problemMatcher": ["$dart-analyze"]
+    },
+    {
+      "label": "Tests",
+      "type": "shell",
+      "command": "flutter test",
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Compilar AAB (para Play Console)",
+      "detail": "Firma con android/key.properties; sale en build/app/outputs/bundle/release/",
+      "type": "shell",
+      "command": "flutter build appbundle --release",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Compilar APK (para instalar y probar)",
+      "type": "shell",
+      "command": "flutter build apk --release",
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "Instalar APK en el dispositivo",
+      "type": "shell",
+      "command": "flutter install --release",
+      "problemMatcher": []
+    },
+    {
+      "label": "Verificar firma del AAB",
+      "detail": "Compara el SHA-1 con Play Console > Integridad de la app",
+      "type": "shell",
+      "command": "& \"$env:JAVA_HOME\\bin\\keytool\" -J-Duser.language=en -printcert -jarfile build/app/outputs/bundle/release/app-release.aab",
+      "options": {
+        "env": {
+          "JAVA_HOME": "D:\\Program Files\\android\\jbr"
+        }
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Regenerar ícono y splash",
+      "detail": "Después de cambiar los PNG de assets/images/",
+      "type": "shell",
+      "command": "dart run flutter_launcher_icons; dart run flutter_native_splash:create",
+      "problemMatcher": []
+    },
+    {
+      "label": "Limpiar",
+      "type": "shell",
+      "command": "flutter clean; flutter pub get",
+      "problemMatcher": []
+    }
+  ]
+}

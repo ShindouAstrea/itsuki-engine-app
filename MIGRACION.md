@@ -1,0 +1,353 @@
+# Migración de Expo/React Native a Flutter
+
+Proyecto original: `../itsuki-engine` (Expo SDK 46 + EAS Build). Se dejó intacto
+como referencia; este proyecto es independiente.
+
+## Estado
+
+| Pieza | Estado |
+|---|---|
+| Pantallas portadas (Inicio, Resultado, Más resultados, Acerca de, Historial, Configuración) | Hecho |
+| Drawer, tema y colores (`#280C3D` / `#E94057`) | Hecho |
+| Selección de imagen y búsqueda en trace.moe | Hecho |
+| Historial local de búsquedas y pantalla de Configuración | Hecho |
+| Ícono de launcher (legacy + adaptativo) y splash nativo | Hecho |
+| `applicationId` idéntico al publicado | Hecho |
+| Config de firma leyendo `android/key.properties` | Hecho |
+| Keystore de EAS en su lugar y `.aab` firmado con él | Hecho |
+| `targetSdk` 36 (Android 16), exigido por Play | Hecho |
+| `version: 2.1.0+2` | Hecho (ver supuesto en Paso 2) |
+| **Subir a pruebas internas y verificar** | **Pendiente — tú** |
+
+## Paso 1 — Rescatar el keystore de EAS ✅
+
+Hecho. `android/upload-keystore.jks` y `android/key.properties` están en su
+lugar (ninguno de los dos se commitea), y el `.aab` de release sale firmado con
+esa llave. Huella del certificado con que se firma:
+
+```
+SHA-1:   E2:03:B0:DB:41:FC:F2:57:D3:7E:56:B1:92:AA:AF:DC:19:62:4F:6B
+SHA-256: 01:27:D6:4B:B6:66:24:AE:26:CF:76:87:B9:A2:CF:FF:6E:F5:5E:ED:7D:6C:29:5D:76:FC:6A:31:09:CD:7D:CD
+```
+
+Válido desde el 26/10/2022 hasta 2050, con el DN vacío que deja EAS al generar
+keystores. **Antes de subir nada**, compara ese SHA-1 con el que muestra Play
+Console en *Configuración > Integridad de la app > Certificado de la clave de
+carga*. Si coinciden, Play va a aceptar el bundle como actualización.
+
+Lo que sigue quedó documentado por si hay que rehacerlo en otra máquina.
+
+```bash
+cd ../itsuki-engine
+npx eas-cli login
+npx eas-cli credentials -p android
+# > production
+# > Keystore: Manage everything needed to build your project
+# > Download existing keystore
+```
+
+Te deja un `.jks` en disco y te imprime **keystore password, key alias y key
+password**. Guarda las cuatro cosas en tu gestor de contraseñas y respalda el
+`.jks` fuera del repo.
+
+Luego:
+
+```bash
+cp <ruta-del-jks> android/upload-keystore.jks
+cp android/key.properties.example android/key.properties
+# edita android/key.properties con los valores reales
+```
+
+`key.properties`, `*.jks` y `*.keystore` ya están en `.gitignore`.
+
+> Si estás inscrito en **Play App Signing** (lo normal si publicaste con EAS),
+> esta es sólo la *upload key*: si se perdiera, se puede pedir un reset desde
+> Play Console. Sin Play App Signing, perderla significa no poder actualizar
+> nunca más la app publicada.
+
+## Ícono y splash nativos
+
+Ya están generados y commiteados; esto queda documentado sólo por si hay que
+regenerarlos después de cambiar los PNG de `assets/images/`.
+
+La configuración vive en `pubspec.yaml`, en las secciones
+`flutter_launcher_icons` y `flutter_native_splash`. Para regenerar:
+
+```bash
+dart run flutter_launcher_icons
+dart run flutter_native_splash:create
+```
+
+Qué reproduce cada cosa del `app.json` original:
+
+- **Ícono.** `icon.png` para iOS y para el ícono legacy de Android;
+  `adaptive-icon.png` como capa frontal del ícono adaptativo sobre fondo
+  blanco (`adaptiveIcon.backgroundColor: "#FFFFFF"` en Expo). El personaje
+  ocupa casi todo el PNG, así que se le aplica un `inset` del 20% — sin eso la
+  máscara circular de Android le cortaría los pies y el engranaje.
+- **Splash.** `splashF.png` como `background_image`, escalado a pantalla
+  completa: es el equivalente del `resizeMode: "cover"` de Expo. Importante:
+  **no** definir `color` en esa sección, porque si está, el paquete lo usa como
+  fondo y descarta la imagen.
+- **Splash en Android 12+.** El sistema ignora el splash propio de la app y
+  dibuja sólo un ícono sobre un color, así que ahí no se puede usar el
+  degradado. Se usa el personaje dentro de un círculo blanco (igual que el
+  ícono del launcher) sobre el morado `#280C3D`. Android exige que el contenido
+  quepa en los dos tercios centrales del lienzo, por eso hay un PNG aparte,
+  `assets/native/android12_splash_icon.png`: es `adaptive-icon.png` centrado
+  con margen en un lienzo de 1152×1152. Esa carpeta no está en la lista de
+  `assets` de `pubspec.yaml` — es sólo insumo de build, no se empaqueta.
+
+## Nivel de API y actualizaciones
+
+Play Console exige apuntar a **Android 16 (API 36)**. Ya se cumple: el binario
+sale con `targetSdkVersion 36` y `compileSdkVersion 36`, verificado con
+`aapt2 dump badging` sobre el APK de release.
+
+Flutter 3.47 ya trae 36 por defecto, pero en
+[android/app/build.gradle.kts](android/app/build.gradle.kts) queda como piso
+explícito (`maxOf(flutter.targetSdkVersion, 36)`): si alguna vez se compila con
+un Flutter más viejo, el target no puede caer por debajo de lo que Play acepta.
+Cuando Google suba el requisito, se sube esa constante.
+
+El `minSdk` es 24 (Android 7), el default de Flutter, desde que se sacó Firebase
+— era él quien obligaba a 23 como mínimo.
+
+Las dependencias directas están todas en su última versión. Quedan tres
+transitivas atrás (`cli_util`, `material_color_utilities`, `test_api`): las fija
+el SDK de Flutter, así que sólo se mueven al actualizar Flutter.
+
+## Web: sólo para previsualizar
+
+Se agregó la plataforma web (`web/`) para poder mirar la UI sin un dispositivo
+Android a mano:
+
+```bash
+flutter run -d chrome                       # abre el navegador solo
+flutter run -d web-server --web-port 8080 --web-hostname 0.0.0.0
+```
+
+El `--web-hostname 0.0.0.0` importa: atado sólo a `127.0.0.1`, en Windows
+`localhost` puede resolver a `::1` y la conexión no entra.
+
+**Ojo con un detalle que costó encontrar:** la primera versión abría en blanco.
+`main()` hacía `await SystemChrome.setPreferredOrientations(...)` antes de
+`runApp`, y en navegadores de escritorio `screen.orientation.lock()` se rechaza
+fuera de pantalla completa. La promesa fallaba, `runApp` nunca corría y no había
+nada que ver ni error visible. Ahora ese bloqueo se salta con `kIsWeb`.
+
+**No es un objetivo de publicación.** `path_provider` no tiene implementación
+web, así que la carpeta de datos no existe y el historial aparece siempre
+vacío ahí, y `image_picker` devuelve rutas que `dart:io` no puede leer. Sirve
+para revisar pantallas, tema y navegación; para probar el historial hay que
+usar Android o iOS.
+
+## Repaso visual
+
+La app es de hace años y arrastraba cosas del port directo desde React Native.
+Lo que se cambió:
+
+- **El selector de imagen se desbordaba.** Era un `SizedBox` fijo de 350x350;
+  con el padding de la pantalla pedía 382px, así que en teléfonos de 360dp
+  Flutter pintaba la franja amarilla y negra de overflow. Ahora es un cuadrado
+  que se adapta al ancho.
+- **`picture.png` salía estirado.** Es un ícono de línea de 512x512 y se
+  dibujaba con `BoxFit.cover` llenando los 350x350 de borde a borde. Ahora es
+  un estado vacío con borde punteado, el ícono a tamaño normal y el texto
+  dentro.
+- **El aviso del 90% dejó de ser un cartel fijo.** Ese texto había nacido como
+  `Alert.alert` en el original y se había convertido en una tarjeta ámbar
+  permanente arriba del resultado. Ahora el porcentaje se muestra con color y
+  barra (verde ≥90, ámbar ≥80, rojo bajo eso) y un veredicto en palabras. El
+  criterio es el mismo; deja de haber un cartel que se lee una vez y estorba
+  siempre.
+- **El resultado muestra las dos imágenes.** La que buscaste y el fotograma
+  encontrado, uno sobre otro y etiquetados. Comparar a ojo es la forma más
+  rápida de saber si sirvió.
+- **Las miniaturas de "Más resultados" eran de 80x45.** A ese tamaño no se
+  reconoce una escena, que es justo para lo que sirve esa pantalla. Ahora son
+  de 128x72 en tarjetas.
+- **Tipografía del tema en vez de `fontSize` fijo.** "Acerca de" tenía todo en
+  `fontSize: 20` escrito a mano, que ignora el tamaño de letra del sistema.
+- **Modo oscuro.** El `app.json` forzaba `"userInterfaceStyle": "light"`. Ahora
+  sigue al sistema, con las dos paletas definidas en
+  [lib/theme.dart](lib/theme.dart). Los estados vacíos usaban `Colors.black26`
+  y `Colors.black54` fijos, invisibles sobre fondo oscuro; ahora salen del tema.
+- **El drawer abría con un hueco.** Tiene encabezado con ícono y nombre.
+
+### Tests de renderizado
+
+Como no hay dispositivo a mano, [test/screens_render_test.dart](test/screens_render_test.dart)
+dibuja cada pantalla en 320x568, 360x640 y 412x915. Si algo se sale, el
+"RenderFlex overflowed" de Flutter se convierte en un test que falla.
+
+No es decorativo: al escribir el repaso visual, esos tests cazaron dos bugs
+propios antes de que llegaran al teléfono. Uno era cosmético (una fila de datos
+que se desbordaba con textos largos) y el otro no: un
+`Row(crossAxisAlignment: stretch)` le pasaba altura infinita a la miniatura y
+**"Más resultados" no llegaba a dibujarse**.
+
+## Paso 2 — Confirmar el versionCode ✅ (con un supuesto)
+
+`pubspec.yaml` quedó en `version: 2.1.0+2`, y el binario sale con
+`versionName 2.1.0` / `versionCode 2`.
+
+Son dos números distintos y sólo uno le importa a Play:
+
+| | Qué es | Valor |
+|---|---|---|
+| `versionName` | El texto que se ve en Play y en "Acerca de". No lo compara nadie. | `2.1.0` |
+| `versionCode` | Entero que Play usa para saber qué es más nuevo. **Debe subir siempre.** | `2` |
+
+La última versión publicada fue la **1.1** — ese es un versionName, no puede ser
+un versionCode porque los códigos son enteros. Su versionCode era **1**: el
+`eas.json` del proyecto Expo no tiene `autoIncrement` y `app.json` no declara
+`android.versionCode`, así que EAS lo dejó en el default.
+
+Ese es el supuesto. Si en algún momento se subió a mano, Play va a rechazar el
+bundle y **el mensaje de error dice el mínimo exacto**. En ese caso: sube el
+número en `pubspec.yaml` y recompila, son 30 segundos. También puedes
+adelantarte mirando *Play Console > Producción > Historial de versiones*: ahí
+el código va entre paréntesis al lado del nombre.
+
+## Paso 3 — Build y publicación
+
+```bash
+flutter build appbundle --release
+# salida: build/app/outputs/bundle/release/app-release.aab
+```
+
+Verifica la firma antes de subir:
+
+```bash
+# En esta máquina el JDK es el de Android Studio y no está en el PATH:
+export JAVA_HOME="D:/Program Files/android/jbr"
+
+"$JAVA_HOME/bin/jarsigner" -verify -verbose:summary -certs \
+  build/app/outputs/bundle/release/app-release.aab
+
+# Huella, para comparar con Play Console. El -J-Duser.language=en no es
+# opcional: en español este keytool revienta con MissingFormatArgumentException.
+"$JAVA_HOME/bin/keytool" -J-Duser.language=en -printcert \
+  -jarfile build/app/outputs/bundle/release/app-release.aab
+```
+
+Y el nivel de API con que salió el binario:
+
+```bash
+"$LOCALAPPDATA/Android/Sdk/build-tools/36.0.0/aapt2.exe" dump badging \
+  build/app/outputs/flutter-apk/app-release.apk | head -2
+```
+
+Sube primero a un canal de **pruebas internas** en Play Console y confirma que
+la reconoce como actualización de la app existente (mismo `applicationId`,
+misma firma) y no como app nueva. Recién ahí promuévela a producción.
+
+Ya no necesitas EAS Build: `flutter build appbundle` corre en local. Si quieres
+CI, Codemagic o GitHub Actions cubren el mismo rol.
+
+## Equivalencias de dependencias
+
+| Expo / RN | Flutter |
+|---|---|
+| `@react-navigation/drawer` | `Drawer` del `Scaffold` + rutas con nombre |
+| `expo-image-picker` | `image_picker` |
+| `firebase` (SDK web) | *(eliminado — ver más abajo)* |
+| — | `path_provider` + `crypto` (historial local) |
+| `nanoid` | `uuid` |
+| `fetch` | `http` |
+| `expo-clipboard` | `Clipboard` de `flutter/services.dart` |
+| `Linking.openURL` | `url_launcher` |
+| `Alert.alert` | `SnackBar` / `AlertDialog` |
+| `ActivityIndicator` | `CircularProgressIndicator` |
+| `VirtualizedList` | `ListView.separated` |
+| `app.json` > `icon` / `adaptiveIcon` | `flutter_launcher_icons` |
+| `app.json` > `splash` | `flutter_native_splash` |
+| EAS Build | `flutter build appbundle` |
+
+## Se eliminó Firebase
+
+El original subía la imagen a Firebase Storage sólo para conseguir una URL
+pública, y le pasaba esa URL a trace.moe, que después iba a descargarla. La API
+acepta el archivo directo por POST multipart, así que ese rodeo sobraba entero.
+
+Ahora [`TraceMoeApi.searchByFile`](lib/services/trace_moe_api.dart) manda la
+imagen en un `MultipartRequest` y listo. Lo que se fue con eso:
+
+- `firebase_core` y `firebase_storage` como dependencias.
+- El paso de `flutterfire configure` y el `google-services.json` — ya no hay
+  nada nativo de Firebase que configurar.
+- El plugin `com.google.gms.google-services` en los dos `.gradle.kts`, y el
+  `minSdk = 23` que Firebase forzaba (vuelve al de Flutter).
+- Una subida completa de la imagen por búsqueda: antes se transfería dos veces
+  (al bucket, y del bucket a trace.moe).
+- El bucket dejando cada imagen buscada con una URL pública para siempre.
+
+El APK casi no cambió de tamaño — 51.8 MB a 51.6 MB — porque el peso son los
+~48 MB del motor de Flutter para las tres ABIs, no Firebase. El `.aab` entrega
+sólo la ABI de cada dispositivo, así que la descarga real ronda un tercio.
+
+Límite nuevo: trace.moe acepta hasta 25 MB por subida directa. La app avisa
+antes de intentarlo.
+
+## Historial local de búsquedas
+
+`HistoryView.js` y `SettingsView.js` sólo mostraban "Función no disponible".
+Ahora las dos pantallas hacen algo, y no hay backend detrás: todo vive en
+`<datos de la app>/historial/` — un `index.json` con los resultados y una copia
+de cada imagen buscada. Nada sale del teléfono.
+
+- **Guardar es opt-in.** El marcador en la barra de la pantalla de Resultado
+  guarda o quita. Se decide después de ver el match, que es cuando de verdad se
+  sabe si vale la pena.
+- **No se repite una búsqueda ya hecha.** Al buscar se calcula el SHA-256 de la
+  imagen y se compara con lo guardado. Si coincide, sale un diálogo con el
+  resultado anterior y su fecha: *Ver guardado* (gratis e instantáneo) o
+  *Buscar de nuevo*. Esto sólo pega con imágenes byte a byte idénticas — una
+  recomprimida o recortada es otra imagen y se busca igual.
+- **Configuración** muestra cuántas búsquedas hay, cuánto ocupan y permite
+  borrar todo. El borrado uno por uno está en el Historial.
+
+Detalle no obvio: en disco se guarda **el nombre** del archivo de imagen, no su
+ruta absoluta. En iOS el contenedor de la app cambia de UUID entre
+instalaciones, así que una ruta absoluta persistida deja el historial sin
+imágenes; la ruta se rearma al leer. Hay tests de eso en
+[test/saved_search_test.dart](test/saved_search_test.dart).
+
+## Diferencias deliberadas respecto al original
+
+- **"Ver más resultados" ahora funciona.** En Expo el botón existía pero sólo
+  mostraba "seguimos trabajando", aunque `MoreResponseView.js` ya estaba escrito.
+  Como la pantalla se portó igual, se conectó de verdad.
+- **Se eliminó el botón "Ver Resultados".** El original navegaba con un botón
+  aparte y a veces había que tocarlo dos veces porque el `fetch` no había
+  resuelto (de ahí el aviso "si el botón no carga, toca nuevamente"). Ahora se
+  navega cuando el resultado ya llegó.
+- **Los `Alert.alert` ya no se disparan dentro del render.** En el original se
+  llamaban desde el cuerpo del componente, así que se re-disparaban en cada
+  rebuild. El aviso del 90% pasó a ser color y veredicto sobre el propio
+  porcentaje (ver "Repaso visual").
+- **La versión en "Acerca de" se lee del binario** con `package_info_plus`, en
+  vez de estar escrita a mano.
+- **Permisos de almacenamiento eliminados.** El `app.json` pedía `CAMERA_ROLL`,
+  `READ_EXTERNAL_STORAGE` y `WRITE_EXTERNAL_STORAGE`; `image_picker` usa el
+  selector del sistema y no necesita ninguno. Menos fricción en la review de Play.
+- **Se añadió `INTERNET` al manifest principal.** `flutter create` sólo lo pone
+  en los manifests de debug y profile: sin esto el APK de release se queda sin red.
+- **No hay recorte 1:1 al elegir la imagen.** El original usaba
+  `allowsEditing` con `aspect: [1,1]`. `image_picker` no recorta; si lo quieres
+  de vuelta, se agrega `image_cropper`.
+
+## Pendientes conocidos
+
+- **El bucket viejo sigue ahí.** La app ya no lo usa, pero el proyecto Firebase
+  `itsuki-engine` conserva todo lo que se subió mientras la versión Expo estuvo
+  publicada, con URLs públicas. Conviene entrar a la consola, revisar que las
+  reglas no estén en modo test y borrar lo acumulado. El `apiKey` estaba
+  commiteado en el repo original
+  ([firebaseConfig.tsx](../itsuki-engine/src/database/firebaseConfig.tsx));
+  para Firebase web eso no es un secreto en sí, pero si las reglas están
+  abiertas, cualquiera puede escribir en el bucket.
+- **El historial no se sincroniza ni se respalda.** Vive sólo en el teléfono:
+  si se desinstala la app, se va. Es una decisión, no un olvido — no hay
+  backend y agregarlo traería de vuelta lo que se acaba de sacar.

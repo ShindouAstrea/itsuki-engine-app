@@ -1,0 +1,35 @@
+{
+    "name": "Itsuki Engine",
+    "short_name": "Itsuki Engine",
+    "start_url": ".",
+    "display": "standalone",
+    "background_color": "#280C3D",
+    "theme_color": "#280C3D",
+    "description": "Buscador de anime por imagen usando trace.moe",
+    "orientation": "portrait-primary",
+    "prefer_related_applications": false,
+    "icons": [
+        {
+            "src": "icons/Icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png"
+        },
+        {
+            "src": "icons/Icon-maskable-192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "maskable"
+        },
+        {
+            "src": "icons/Icon-maskable-512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable"
+        }
+    ]
+}

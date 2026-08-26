@@ -1,0 +1,9 @@
+# Copia este archivo como `android/key.properties` y rellenalo con lo que
+# devuelve `eas credentials -p android` > production > Download existing keystore.
+#
+# storeFile es relativo a android/app/, asi que "../upload-keystore.jks"
+# apunta a android/upload-keystore.jks (tambien sirve una ruta absoluta).
+storePassword=CAMBIAME
+keyPassword=CAMBIAME
+keyAlias=CAMBIAME
+storeFile=../upload-keystore.jks

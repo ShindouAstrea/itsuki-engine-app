@@ -1,0 +1,58 @@
+{
+  // Configuraciones de ejecución para VSCode (F5 o el panel "Ejecutar y depurar").
+  //
+  // Si no aparece ningún dispositivo, no es que falte el compilador: es que no
+  // hay a dónde compilar. Levanta el emulador con la tarea "Levantar emulador
+  // Android" (Ctrl+Shift+P > Tasks: Run Task), conecta un teléfono con
+  // depuración USB, o usa una de las configuraciones de navegador.
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Android (debug)",
+      "request": "launch",
+      "type": "dart",
+      "program": "lib/main.dart",
+      "flutterMode": "debug"
+    },
+    {
+      "name": "Android (profile)",
+      "request": "launch",
+      "type": "dart",
+      "program": "lib/main.dart",
+      // Para medir rendimiento: sin las comprobaciones del modo debug, pero
+      // con las herramientas de DevTools todavía disponibles.
+      "flutterMode": "profile"
+    },
+    {
+      "name": "Android (release)",
+      "request": "launch",
+      "type": "dart",
+      "program": "lib/main.dart",
+      "flutterMode": "release"
+    },
+    {
+      "name": "Navegador (Edge)",
+      "request": "launch",
+      "type": "dart",
+      "program": "lib/main.dart",
+      "deviceId": "edge"
+    },
+    {
+      "name": "Navegador (Chrome)",
+      "request": "launch",
+      "type": "dart",
+      "program": "lib/main.dart",
+      "deviceId": "chrome"
+    },
+    {
+      "name": "Servidor web (localhost:8080)",
+      "request": "launch",
+      "type": "dart",
+      "program": "lib/main.dart",
+      "deviceId": "web-server",
+      // 0.0.0.0 y no 127.0.0.1: en Windows `localhost` puede resolver a ::1 y
+      // la conexión no entra si el servidor sólo escucha en IPv4.
+      "args": ["--web-port", "8080", "--web-hostname", "0.0.0.0"]
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  // El SDK de Flutter se toma del PATH (aquí está en C:\dev\flutter). Si algún
+  // día VSCode no lo encuentra, descomenta esta línea y apúntala a tu ruta:
+  // "dart.flutterSdkPath": "C:\\dev\\flutter",
+
+  "dart.previewFlutterUiGuides": true,
+  "dart.previewFlutterUiGuidesCustomTracking": true,
+  "dart.openDevTools": "flutter",
+
+  // El código del proyecto está formateado a 80 columnas, igual que el resto
+  // de Dart. Cambiar esto reformatea archivos enteros al guardar.
+  "dart.lineLength": 80,
+
+  "[dart]": {
+    "editor.formatOnSave": true,
+    "editor.formatOnType": true,
+    "editor.rulers": [80],
+    "editor.selectionHighlight": false,
+    "editor.suggestSelection": "first",
+    "editor.tabCompletion": "onlySnippets",
+    "editor.wordBasedSuggestions": "off",
+    "editor.codeActionsOnSave": {
+      "source.organizeImports": "explicit"
+    }
+  },
+
+  // Carpetas generadas: ensucian la búsqueda y el explorador.
+  "files.exclude": {
+    "**/.dart_tool": true,
+    "**/.flutter-plugins-dependencies": true,
+    "**/android/.gradle": true,
+    "**/android/.kotlin": true
+  },
+  "search.exclude": {
+    "**/build": true,
+    "**/.dart_tool": true,
+    "**/android/.gradle": true,
+    "**/ios/Flutter/ephemeral": true,
+    "**/pubspec.lock": true
+  },
+
+  "files.trimTrailingWhitespace": true,
+  "files.insertFinalNewline": true
+}
