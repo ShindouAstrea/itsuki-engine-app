@@ -89,9 +89,14 @@ class _AboutScreenState extends State<AboutScreen> {
                     child: Image.network(
                       'https://i.imgur.com/s907MQs.gif',
                       fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => ColoredBox(
-                        color: theme.colorScheme.surfaceContainerHighest,
-                      ),
+                      // El GIF pesa casi 5 MB y viene de imgur: sin estos dos
+                      // estados, mientras carga (o si imgur no responde) queda
+                      // un hueco transparente que parece la pantalla rota.
+                      loadingBuilder: (context, child, progress) =>
+                          progress == null
+                              ? child
+                              : const _HeaderPlaceholder(loading: true),
+                      errorBuilder: (_, _, _) => const _HeaderPlaceholder(),
                     ),
                   ),
                 ),
@@ -142,6 +147,34 @@ class _AboutScreenState extends State<AboutScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Lo que se ve en el encabezado mientras el GIF baja, o si no llega.
+class _HeaderPlaceholder extends StatelessWidget {
+  const _HeaderPlaceholder({this.loading = false});
+
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ColoredBox(
+      color: scheme.surfaceContainerHighest,
+      child: Center(
+        child: loading
+            ? const SizedBox(
+                width: 28,
+                height: 28,
+                child: CircularProgressIndicator(strokeWidth: 3),
+              )
+            : Icon(
+                Icons.image_outlined,
+                size: 36,
+                color: scheme.onSurfaceVariant,
+              ),
       ),
     );
   }

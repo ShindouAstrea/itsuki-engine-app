@@ -274,10 +274,12 @@ class _EmptySlot extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Image.asset(
-            'assets/images/picture.png',
-            width: 88,
-            height: 88,
+          // Ícono de Material y no `assets/images/picture.png`: ese PNG trae
+          // píxeles casi transparentes en el fondo que, al tintarlo para que
+          // siga al tema, se ven como un recuadro gris detrás del dibujo.
+          Icon(
+            Icons.add_photo_alternate_outlined,
+            size: 84,
             color: scheme.onSurfaceVariant,
           ),
           const SizedBox(height: 16),
