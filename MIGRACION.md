@@ -81,22 +81,96 @@ dart run flutter_native_splash:create
 Qué reproduce cada cosa del `app.json` original:
 
 - **Ícono.** `icon.png` para iOS y para el ícono legacy de Android;
-  `adaptive-icon.png` como capa frontal del ícono adaptativo sobre fondo
-  blanco (`adaptiveIcon.backgroundColor: "#FFFFFF"` en Expo). El personaje
-  ocupa casi todo el PNG, así que se le aplica un `inset` del 20% — sin eso la
-  máscara circular de Android le cortaría los pies y el engranaje.
+  `adaptive-icon.png` como capa frontal del ícono adaptativo.
 - **Splash.** `splashF.png` como `background_image`, escalado a pantalla
   completa: es el equivalente del `resizeMode: "cover"` de Expo. Importante:
   **no** definir `color` en esa sección, porque si está, el paquete lo usa como
   fondo y descarta la imagen.
 - **Splash en Android 12+.** El sistema ignora el splash propio de la app y
-  dibuja sólo un ícono sobre un color, así que ahí no se puede usar el
-  degradado. Se usa el personaje dentro de un círculo blanco (igual que el
-  ícono del launcher) sobre el morado `#280C3D`. Android exige que el contenido
-  quepa en los dos tercios centrales del lienzo, por eso hay un PNG aparte,
-  `assets/native/android12_splash_icon.png`: es `adaptive-icon.png` centrado
-  con margen en un lienzo de 1152×1152. Esa carpeta no está en la lista de
-  `assets` de `pubspec.yaml` — es sólo insumo de build, no se empaqueta.
+  dibuja sólo un ícono sobre un color, así que ahí el degradado no se puede
+  reproducir. Se usa el personaje dentro de un círculo `#FA586F` sobre el
+  morado `#280C3D`, con `assets/native/android12_splash_icon.png` como ícono.
+  Esa carpeta no está en la lista de `assets` de `pubspec.yaml` — es sólo
+  insumo de build, no se empaqueta.
+
+Las dos secciones que siguen explican de dónde salen ese rojo y ese PNG, porque
+las dos primeras versiones se veían mal y la razón no es evidente.
+
+### El fondo del ícono: por qué #FA586F y no blanco
+
+Los dos PNG no son lo mismo y conviene tenerlo claro antes de tocarlos:
+
+| Archivo | Contenido | Fondo |
+|---|---|---|
+| `icon.png` (1024×1024) | personaje + engranaje | `#FA586F` **pintado en el archivo**, opaco |
+| `adaptive-icon.png` (500×500) | sólo el personaje recortado | transparente (alfa 0) |
+
+O sea: el rojo es parte del arte, no un relleno agregado. El **blanco sí era un
+relleno**, y venía del `app.json` de Expo
+(`adaptiveIcon.backgroundColor: "#FFFFFF"`). Como `adaptive-icon.png` es
+transparente, ese blanco se veía en el launcher y, arrastrado al splash de
+Android 12, dejaba un círculo blanco flotando sobre el morado sin relación con
+el ícono que el usuario acababa de tocar.
+
+Ahora los tres usan `#FA586F`, el rojo que ya traía `icon.png`: ícono
+adaptativo, ícono legacy y círculo del splash muestran la misma imagen.
+
+> Esto **cambia el ícono en la pantalla de inicio** de quien ya tenga la app
+> instalada, en cuanto actualice. Es un cambio deliberado.
+
+### El recorte circular
+
+De un ícono adaptativo sólo se ve el círculo central (72 de 108 dp), y en el
+splash de Android 12 pasa lo mismo (768 de 1152 px). Lo que tiene que caber en
+ese diámetro es la **diagonal** del dibujo, no su ancho — un cuadrado inscrito
+en el círculo es bastante más chico que el cuadrado que lo contiene.
+
+La figura mide 296×494 dentro de su PNG: alta y angosta, con el engranaje en la
+esquina superior izquierda. Las dos primeras versiones no consideraron esto y
+se notaba:
+
+- **Ícono adaptativo**: con `inset: 20` la diagonal daba 74.6 dp sobre 72
+  disponibles, y se comían los pies y parte del engranaje. Con `inset: 24` son
+  64.7 dp y queda aire.
+- **Splash de Android 12**: `assets/native/android12_splash_icon.png` se
+  generaba escalando el PNG completo a un cuadrado de 768, así que el
+  engranaje quedaba fuera del círculo. Ahora se recorta la caja real del dibujo
+  (296×494 en la posición 31,6) y se escala a 371×619 centrado — diagonal 722
+  sobre 768 disponibles.
+
+Ese PNG lo genera [tool/build_android12_splash_icon.ps1](tool/build_android12_splash_icon.ps1),
+que mide la caja del dibujo por alfa y hace la cuenta solo. Si cambia
+`adaptive-icon.png`:
+
+```bash
+powershell -File tool/build_android12_splash_icon.ps1
+dart run flutter_native_splash:create
+```
+
+## Entorno de desarrollo (VSCode)
+
+El proyecto traía sólo `.idea/` de Android Studio, así que VSCode no ofrecía
+nada. Ahora hay `.vscode/` con:
+
+- **`launch.json`** — Android (debug/profile/release), Edge, Chrome y servidor
+  web en `localhost:8080`.
+- **`tasks.json`** — levantar el emulador, analizar, tests, compilar AAB y APK,
+  instalar, verificar la firma, regenerar ícono y splash, limpiar.
+  (`Ctrl+Shift+P` > *Tasks: Run Task*.)
+- **`settings.json`** — formato al guardar, 80 columnas, carpetas generadas
+  fuera de la búsqueda.
+- **`extensions.json`** — recomienda las extensiones Dart y Flutter.
+
+> **Si VSCode "no detecta con qué compilar", casi siempre es que no hay
+> dispositivo, no que falte el compilador.** Sin emulador levantado ni teléfono
+> conectado no hay ningún destino Android. Levántalo con la tarea "Levantar
+> emulador Android" (`flutter emulators --launch Pixel_4`) y espera a que
+> aparezca en `flutter devices`: al arrancar figura unos segundos como
+> *offline*.
+
+El SDK de Flutter se toma del PATH. Si alguna vez no lo encuentra, en
+`settings.json` está comentada la línea `dart.flutterSdkPath` lista para
+apuntarla a mano.
 
 ## Nivel de API y actualizaciones
 
@@ -136,7 +210,8 @@ El `--web-hostname 0.0.0.0` importa: atado sólo a `127.0.0.1`, en Windows
 fuera de pantalla completa. La promesa fallaba, `runApp` nunca corría y no había
 nada que ver ni error visible. Ahora ese bloqueo se salta con `kIsWeb`.
 
-**No es un objetivo de publicación.** `path_provider` no tiene implementación
+**No es un objetivo de publicación**, y ahora hay algo mejor: con el emulador
+andando se puede probar la app de verdad. `path_provider` no tiene implementación
 web, así que la carpeta de datos no existe y el historial aparece siempre
 vacío ahí, y `image_picker` devuelve rutas que `dart:io` no puede leer. Sirve
 para revisar pantallas, tema y navegación; para probar el historial hay que
@@ -174,6 +249,27 @@ Lo que se cambió:
   [lib/theme.dart](lib/theme.dart). Los estados vacíos usaban `Colors.black26`
   y `Colors.black54` fijos, invisibles sobre fondo oscuro; ahora salen del tema.
 - **El drawer abría con un hueco.** Tiene encabezado con ícono y nombre.
+
+### Bugs que sólo aparecieron al ejecutar la app
+
+Con el emulador andando y capturas por `adb`, salieron cuatro cosas que ni el
+análisis estático ni los tests podían ver:
+
+- **El ícono del estado vacío tenía un recuadro gris.** `picture.png` trae
+  píxeles casi transparentes en el fondo; al tintarlo para que siguiera al tema,
+  se hacían visibles. Se reemplazó por un ícono de Material.
+- **"Acerca de" abría con un hueco enorme.** El GIF de imgur pesa casi 5 MB y
+  `Image.network` no dibuja nada mientras carga. Ahora hay estado de carga y de
+  error.
+- **El diálogo de imagen repetida decía "Buscando en trace.moe…" detrás.** El
+  indicador quedaba visible mientras se esperaba la respuesta del usuario, o
+  sea justo cuando *no* hay ninguna consulta en curso.
+- **La hora salía siempre en 24h.** Estaba armada a mano; el teléfono estaba en
+  12h y no coincidía con su propio reloj. Ahora se pide con `TimeOfDay.format`,
+  que respeta el ajuste del sistema.
+
+Y en modo oscuro, el verde `#2E7D32` de la barra de confianza tenía poco
+contraste sobre fondo negro, así que esa paleta tiene tonos aclarados aparte.
 
 ### Tests de renderizado
 
@@ -252,6 +348,7 @@ CI, Codemagic o GitHub Actions cubren el mismo rol.
 |---|---|
 | `@react-navigation/drawer` | `Drawer` del `Scaffold` + rutas con nombre |
 | `expo-image-picker` | `image_picker` |
+| `allowsEditing` + `aspect` | `image_cropper` |
 | `firebase` (SDK web) | *(eliminado — ver más abajo)* |
 | — | `path_provider` + `crypto` (historial local) |
 | `nanoid` | `uuid` |
@@ -289,6 +386,66 @@ sólo la ABI de cada dispositivo, así que la descarga real ronda un tercio.
 
 Límite nuevo: trace.moe acepta hasta 25 MB por subida directa. La app avisa
 antes de intentarlo.
+
+## Preparar la imagen antes de buscar
+
+Tres cosas salen de la [documentación de trace.moe](https://soruly.github.io/trace.moe-api/#/docs),
+citadas para no perder de dónde vienen:
+
+> *"The recommended resolution is 640 x 360px. Higher resolution doesn't yield
+> better search results. The algorithm is also resistant to jpeg artifacts, so
+> you don't have to use uncompressed formats like png."*
+
+> *"trace.moe can detect black borders automatically and cut away unnecessary
+> parts of the images that would affect search result accuracy. This is useful
+> if your image is a screencap from a smartphone or iPad that contains black
+> bars."*
+
+Qué se hace con eso:
+
+- **`cutBorders` activado.** Es un parámetro de query
+  ([trace_moe_api.dart](lib/services/trace_moe_api.dart)) y sale gratis. Se
+  verificó que también funciona con subida multipart, no sólo con `url=`.
+- **Recorte opcional** con [image_cropper](https://pub.dev/packages/image_cropper),
+  en [image_prep_service.dart](lib/services/image_prep_service.dart). La
+  proporción **16:9 viene preseleccionada** porque es la de un fotograma, pero
+  no está bloqueada — hay `Original`, `4x3` y `square`, y el marco se mueve
+  libre. La idea es que el usuario decida qué enfocar, no imponerle un recorte.
+- **Reescalado.** Al elegir, `image_picker` baja la imagen a 1280 px por lado
+  (reescalado nativo, rápido). Si además se recorta, el recortador termina en
+  **640 px por lado**: un 16:9 sale exactamente en 640×360, lo recomendado; un
+  cuadrado en 640×640. Se usa tope por lado y no tamaño fijo para no achatar
+  recortes de otra proporción.
+
+  No se baja directo a 640 al elegir porque de esa imagen puede salir un
+  recorte, y recortar un 640 deja muy poco. 1280 es el intermedio: liviano para
+  subir tal cual, y con margen para recortar.
+
+### Recortar es opcional, no un peaje
+
+La primera versión abría el recortador apenas se elegía la imagen. Está mal: si
+la imagen ya es un fotograma limpio — lo normal si la guardaste de Twitter o
+del propio reproductor — no hay nada que recortar y el recorte sólo agrega un
+paso entre tú y el resultado.
+
+Ahora elegir la imagen lleva directo a **Realizar búsqueda**, y el recorte es un
+botón sobre la imagen. Cancelar el recorte deja la imagen como estaba en vez de
+descartarla.
+
+Debajo de la imagen dice cuándo conviene recortar, para que no haya que
+adivinarlo: *"Se envía tal cual. Recorta sólo si sobra algo que no es la escena:
+barras, la interfaz del reproductor o el borde de una foto a la pantalla."*
+
+`cutBorders` sólo quita franjas negras. El recorte manual cubre el resto: la
+interfaz del reproductor, el marco del televisor en una foto, o dos personajes
+cuando te interesa uno.
+
+> Ojo con Android: `image_cropper` exige declarar `UCropActivity` en el
+> `AndroidManifest.xml`. Sin eso la app crashea al abrir el recortador.
+
+Como la imagen recortada es un archivo distinto, tiene otro hash y cuenta como
+otra búsqueda para el historial. Es lo correcto: recortar distinto es preguntar
+otra cosa.
 
 ## Historial local de búsquedas
 
@@ -334,9 +491,9 @@ imágenes; la ruta se rearma al leer. Hay tests de eso en
   selector del sistema y no necesita ninguno. Menos fricción en la review de Play.
 - **Se añadió `INTERNET` al manifest principal.** `flutter create` sólo lo pone
   en los manifests de debug y profile: sin esto el APK de release se queda sin red.
-- **No hay recorte 1:1 al elegir la imagen.** El original usaba
-  `allowsEditing` con `aspect: [1,1]`. `image_picker` no recorta; si lo quieres
-  de vuelta, se agrega `image_cropper`.
+- **El recorte ya no es 1:1.** El original usaba `allowsEditing` con
+  `aspect: [1,1]`, que para un fotograma de anime es la proporción equivocada.
+  Ahora hay recorte con 16:9 sugerido — ver "Preparar la imagen" más abajo.
 
 ## Pendientes conocidos
 

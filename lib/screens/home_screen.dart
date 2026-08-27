@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import '../models/saved_search.dart';
 import '../models/trace_result.dart';
 import '../services/history_service.dart';
+import '../services/image_prep_service.dart';
 import '../services/trace_moe_api.dart';
 import '../theme.dart';
 import '../utils/date_label.dart';
@@ -27,6 +28,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final _picker = ImagePicker();
   final _api = TraceMoeApi();
   final _history = HistoryService();
+  final _prep = const ImagePrepService();
 
   File? _picked;
   bool _busy = false;
@@ -34,11 +36,37 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _pickImage() async {
     if (_busy) return;
     try {
-      final picked = await _picker.pickImage(source: ImageSource.gallery);
+      final picked = await _picker.pickImage(
+        source: ImageSource.gallery,
+        // Reescalado nativo al elegir: una foto de teléfono son varios miles
+        // de píxeles y trace.moe recomienda 640x360 ("higher resolution
+        // doesn't yield better search results"). No se baja directo a 640
+        // porque de aquí puede salir un recorte, y recortar un 640 deja muy
+        // poco; el recortador sí termina en 640 (ver ImagePrepService).
+        maxWidth: 1280,
+        maxHeight: 1280,
+        imageQuality: 90,
+      );
       if (picked == null) return; // el usuario canceló
+      // Sin abrir el recortador: si la imagen ya es un fotograma limpio, no
+      // hay nada que recortar y buscar tiene que ser inmediato. El recorte
+      // queda a un toque, en el botón sobre la imagen.
       setState(() => _picked = File(picked.path));
     } on Exception catch (error) {
       _showError('No se pudo abrir la galería: $error');
+    }
+  }
+
+  /// Abre el recortador sobre la imagen ya elegida.
+  Future<void> _crop() async {
+    final image = _picked;
+    if (image == null || _busy) return;
+    try {
+      final cropped = await _prep.crop(context, image);
+      if (cropped == null) return; // canceló: se deja la imagen como estaba
+      setState(() => _picked = cropped);
+    } on Exception catch (error) {
+      _showError('No se pudo recortar la imagen: $error');
     }
   }
 
@@ -55,6 +83,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
       if (previous != null) {
         if (!mounted) return;
+        // Mientras el diálogo está abierto no hay ninguna consulta en curso:
+        // dejar el "Buscando en trace.moe…" detrás decía justo lo contrario de
+        // lo que hace esta pantalla, que es evitar esa consulta.
+        setState(() => _busy = false);
         final choice = await _askAboutPrevious(previous);
         if (choice == null) return; // cerró el diálogo
         if (choice == _RepeatChoice.openSaved) {
@@ -67,6 +99,8 @@ class _HomeScreenState extends State<HomeScreen> {
           );
           return;
         }
+        if (!mounted) return;
+        setState(() => _busy = true);
       }
 
       final results = await _api.searchByFile(image);
@@ -112,7 +146,7 @@ class _HomeScreenState extends State<HomeScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(formatSearchDate(previous.searchedAt)),
+            Text(formatSearchDate(context, previous.searchedAt)),
             const SizedBox(height: 12),
             Text(
               previous.best.filename,
@@ -173,7 +207,22 @@ class _HomeScreenState extends State<HomeScreen> {
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 20),
-                  _ImageSlot(image: _picked, onTap: _busy ? null : _pickImage),
+                  _ImageSlot(
+                    image: _picked,
+                    onTap: _busy ? null : _pickImage,
+                    onCrop: _busy ? null : _crop,
+                  ),
+                  if (hasImage && !_busy) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      'Se envía tal cual. Recorta sólo si sobra algo que no es '
+                      'la escena: barras, la interfaz del reproductor o el '
+                      'borde de una foto a la pantalla.',
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
                   const SizedBox(height: 28),
                   if (_busy)
                     const LoadingIndicator(message: 'Buscando en trace.moe…')
@@ -201,10 +250,15 @@ enum _RepeatChoice { openSaved, searchAgain }
 /// 382px de ancho, así que en teléfonos de 360dp se desbordaba. Ahora es
 /// cuadrado pero se adapta al ancho disponible.
 class _ImageSlot extends StatelessWidget {
-  const _ImageSlot({required this.image, required this.onTap});
+  const _ImageSlot({
+    required this.image,
+    required this.onTap,
+    required this.onCrop,
+  });
 
   final File? image;
   final VoidCallback? onTap;
+  final VoidCallback? onCrop;
 
   @override
   Widget build(BuildContext context) {
@@ -227,26 +281,22 @@ class _ImageSlot extends StatelessWidget {
               : Stack(
                   fit: StackFit.expand,
                   children: [
-                    Image.file(picked, fit: BoxFit.cover),
-                    // Franja inferior para que el texto se lea sobre
-                    // cualquier imagen.
-                    const _BottomScrim(),
+                    // contain y no cover: el cuadro es cuadrado y el recorte
+                    // normalmente no lo es. Con cover se recortaba de nuevo en
+                    // pantalla y no se veía el encuadre que se va a enviar.
+                    Image.file(picked, fit: BoxFit.contain),
                     Align(
                       alignment: Alignment.bottomCenter,
                       child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.swap_horiz,
-                                color: Colors.white, size: 18),
-                            const SizedBox(width: 6),
-                            Text(
-                              'Cambiar imagen',
-                              style: theme.textTheme.labelLarge
-                                  ?.copyWith(color: Colors.white),
-                            ),
-                          ],
+                        padding: const EdgeInsets.all(10),
+                        // Tocar la imagen ya la cambia (lo dice el
+                        // texto de arriba), así que el único atajo
+                        // que falta es recortar. Buscar sin recortar
+                        // es el camino por defecto.
+                        child: _SlotAction(
+                          icon: Icons.crop,
+                          label: 'Recortar',
+                          onTap: onCrop,
                         ),
                       ),
                     ),
@@ -300,17 +350,42 @@ class _EmptySlot extends StatelessWidget {
   }
 }
 
-class _BottomScrim extends StatelessWidget {
-  const _BottomScrim();
+/// Botón sobre la imagen elegida. Va en píldora oscura para que se lea
+/// encima de cualquier fotograma.
+class _SlotAction extends StatelessWidget {
+  const _SlotAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return const DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.center,
-          end: Alignment.bottomCenter,
-          colors: [Colors.transparent, Colors.black54],
+    final theme = Theme.of(context);
+    return Material(
+      color: Colors.black.withValues(alpha: 0.55),
+      borderRadius: BorderRadius.circular(999),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: Colors.white, size: 18),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style:
+                    theme.textTheme.labelLarge?.copyWith(color: Colors.white),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -30,7 +30,7 @@ class SimilarityMeter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = similarityColor(similarity);
+    final color = similarityColor(similarity, theme.brightness);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -78,7 +78,8 @@ class SimilarityChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = similarityColor(similarity);
+    final theme = Theme.of(context);
+    final color = similarityColor(similarity, theme.brightness);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
@@ -88,7 +89,7 @@ class SimilarityChip extends StatelessWidget {
       ),
       child: Text(
         '${(similarity * 100).toStringAsFixed(1)}%',
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+        style: theme.textTheme.labelSmall?.copyWith(
               color: color,
               fontWeight: FontWeight.w700,
               fontFeatures: const [FontFeature.tabularFigures()],

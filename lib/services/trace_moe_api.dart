@@ -20,9 +20,13 @@ class TraceMoeApi {
 
   final http.Client _client;
 
-  static final Uri _endpoint = Uri.parse('https://api.trace.moe/search');
+  /// `cutBorders` viene de la documentación: trace.moe detecta y recorta las
+  /// franjas negras, que si no "would affect search result accuracy". Es
+  /// gratis y ayuda con capturas de teléfono que traen barras.
+  static final Uri _endpoint =
+      Uri.parse('https://api.trace.moe/search?cutBorders');
 
-  /// Límite de subida directa de trace.moe.
+  /// Límite de subida directa de trace.moe (HTTP 413 si se pasa).
   static const _maxUploadBytes = 25 * 1024 * 1024;
 
   /// Sube la imagen a trace.moe y devuelve las coincidencias.

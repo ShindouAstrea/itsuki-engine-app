@@ -116,7 +116,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                               const SizedBox(width: 8),
                               Flexible(
                                 child: Text(
-                                  formatSearchDate(entry.searchedAt),
+                                  formatSearchDate(context, entry.searchedAt),
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),

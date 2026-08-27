@@ -42,6 +42,10 @@ dependencies:
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
   image_picker: ^1.2.3
+  # Recorte manual antes de buscar. La documentacion de trace.moe
+  # recomienda 640x360 y avisa que las franjas negras afectan la
+  # precision, asi que conviene que el usuario acote la escena.
+  image_cropper: ^12.2.1
   http: ^1.6.0
   uuid: ^4.6.0
   url_launcher: ^6.3.2
@@ -126,12 +130,18 @@ flutter_launcher_icons:
   image_path: assets/images/icon.png
   android: true
   ios: true
-  # El original venia de "adaptiveIcon.backgroundColor": "#FFFFFF".
-  adaptive_icon_background: "#FFFFFF"
+  # El original decia "adaptiveIcon.backgroundColor": "#FFFFFF", pero ese
+  # blanco no sale de ningun lado: icon.png ya trae pintado #FA586F de
+  # fondo. Usando ese rojo, el icono del launcher, el splash de Android
+  # 12+ y el icono legacy muestran todos la misma imagen.
+  adaptive_icon_background: "#FA586F"
   adaptive_icon_foreground: assets/images/adaptive-icon.png
-  # El personaje ocupa casi todo el PNG; sin margen la mascara circular de
-  # Android le cortaria los pies y el engranaje.
-  adaptive_icon_foreground_inset: 20
+  # La figura mide 296x494 dentro del PNG de 500x500: es alta y angosta.
+  # De un icono adaptativo solo se ve el circulo central (72 de 108dp),
+  # asi que lo que tiene que caber en ese diametro es la DIAGONAL del
+  # dibujo. Con inset 20 la diagonal daba 74.6dp sobre 72 disponibles y
+  # se cortaban los pies y el engranaje; con 24 quedan 64.7dp.
+  adaptive_icon_foreground_inset: 24
   # App Store rechaza iconos con canal alfa.
   remove_alpha_ios: true
   web:
@@ -154,9 +164,13 @@ flutter_native_splash:
   web: false
 
   # Android 12+ ignora el splash propio: el sistema dibuja su icono sobre un
-  # color y nada mas. Aqui va el personaje dentro de un circulo blanco, igual
-  # que el icono del launcher, sobre el morado de la marca.
+  # color y nada mas.
+  #
+  # El circulo va del rojo #FA586F, que es el fondo que trae pintado icon.png.
+  # Asi el splash muestra el mismo objeto que el usuario acaba de tocar en el
+  # launcher. Con el circulo blanco quedaba una mancha clara sin relacion con
+  # el icono, flotando sobre el morado.
   android_12:
     color: "#280C3D"
     image: assets/native/android12_splash_icon.png
-    icon_background_color: "#FFFFFF"
+    icon_background_color: "#FA586F"
