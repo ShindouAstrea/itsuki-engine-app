@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../services/history_service.dart';
+import '../theme_controller.dart';
 import '../widgets/app_drawer.dart';
 
 /// Configuración. Reemplaza al SettingsView.js del original, que sólo mostraba
 /// un Alert de "Función no disponible".
 ///
-/// Hoy lo único configurable es el historial local, así que eso es lo que hay.
+/// Hoy se configuran dos cosas: el modo de color y el historial local.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -68,77 +69,165 @@ class _SettingsScreenState extends State<SettingsScreen> {
       appBar: AppBar(title: const Text('Configuración')),
       drawer: const AppDrawer(currentRoute: '/settings'),
       body: SafeArea(
-        child: FutureBuilder<({int count, int bytes})>(
-          future: _usage,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState != ConnectionState.done) {
-              return const Center(child: CircularProgressIndicator());
-            }
-
-            final usage = snapshot.data ?? (count: 0, bytes: 0);
-            final empty = usage.count == 0;
-            final theme = Theme.of(context);
-
-            return Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 520),
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
-                  children: [
-                    const _SectionTitle('Historial'),
-                    Card(
-                      child: Column(
-                        children: [
-                          ListTile(
-                            leading: const Icon(Icons.bookmark_border),
-                            title: Text(
-                              empty
-                                  ? 'Sin búsquedas guardadas'
-                                  : '${usage.count} '
-                                      '${usage.count == 1 ? "búsqueda guardada" : "búsquedas guardadas"}',
-                            ),
-                            subtitle: Text(
-                              empty
-                                  ? 'Nada ocupando espacio todavía.'
-                                  : '${_formatSize(usage.bytes)} en el '
-                                      'dispositivo',
-                            ),
-                          ),
-                          const Divider(height: 1, indent: 16, endIndent: 16),
-                          ListTile(
-                            leading: const Icon(Icons.phone_android),
-                            title: const Text('Sólo en este teléfono'),
-                            subtitle: const Text(
-                              'El historial no se sube a ningún servidor ni se '
-                              'sincroniza. Si desinstalas la app, se va con ella.',
-                            ),
-                            titleTextStyle: theme.textTheme.bodyLarge,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    OutlinedButton.icon(
-                      onPressed: empty ? null : () => _clear(usage.count),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: empty ? null : theme.colorScheme.error,
-                        side: BorderSide(
-                          color: empty
-                              ? theme.colorScheme.outlineVariant
-                              : theme.colorScheme.error
-                                  .withValues(alpha: 0.5),
-                        ),
-                      ),
-                      icon: const Icon(Icons.delete_outline),
-                      label: const Text('Borrar todo el historial'),
-                    ),
-                  ],
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+              children: [
+                const _SectionTitle('Apariencia'),
+                const _ThemeModeCard(),
+                const SizedBox(height: 8),
+                const _SectionTitle('Historial'),
+                // Sólo esta parte espera al disco: la apariencia se puede
+                // tocar de inmediato aunque el historial todavía se esté
+                // midiendo.
+                FutureBuilder<({int count, int bytes})>(
+                  future: _usage,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState != ConnectionState.done) {
+                      return const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 40),
+                        child: Center(child: CircularProgressIndicator()),
+                      );
+                    }
+                    return _HistorySection(
+                      usage: snapshot.data ?? (count: 0, bytes: 0),
+                      onClear: _clear,
+                    );
+                  },
                 ),
-              ),
-            );
-          },
+              ],
+            ),
+          ),
         ),
       ),
+    );
+  }
+}
+
+/// Claro, oscuro o lo que diga el sistema.
+///
+/// El valor vive en [ThemeController], que lo deja guardado en el dispositivo;
+/// acá sólo se muestra y se cambia. Como todas las pantallas sacan sus colores
+/// de `Theme.of(context)`, tocar esto repinta la app entera sin que ninguna
+/// tenga que enterarse.
+class _ThemeModeCard extends StatelessWidget {
+  const _ThemeModeCard();
+
+  static const _options =
+      <({ThemeMode mode, String label, String hint, IconData icon})>[
+        (
+          mode: ThemeMode.light,
+          label: 'Claro',
+          hint: 'Siempre con fondo claro.',
+          icon: Icons.light_mode_outlined,
+        ),
+        (
+          mode: ThemeMode.dark,
+          label: 'Oscuro',
+          hint: 'Siempre con fondo oscuro.',
+          icon: Icons.dark_mode_outlined,
+        ),
+        (
+          mode: ThemeMode.system,
+          label: 'Automático',
+          hint: 'Sigue el modo que tenga el teléfono.',
+          icon: Icons.brightness_auto_outlined,
+        ),
+      ];
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = ThemeControllerScope.of(context);
+
+    return Card(
+      child: RadioGroup<ThemeMode>(
+        groupValue: controller.value,
+        onChanged: (mode) {
+          if (mode != null) controller.select(mode);
+        },
+        child: Column(
+          children: [
+            for (final (index, option) in _options.indexed) ...[
+              if (index > 0)
+                const Divider(height: 1, indent: 16, endIndent: 16),
+              RadioListTile<ThemeMode>(
+                value: option.mode,
+                secondary: Icon(option.icon),
+                title: Text(option.label),
+                subtitle: Text(option.hint),
+                // El radio a la derecha deja el ícono a la izquierda, como en
+                // las demás filas de esta pantalla.
+                controlAffinity: ListTileControlAffinity.trailing,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HistorySection extends StatelessWidget {
+  const _HistorySection({required this.usage, required this.onClear});
+
+  final ({int count, int bytes}) usage;
+  final void Function(int count) onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final empty = usage.count == 0;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Card(
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.bookmark_border),
+                title: Text(
+                  empty
+                      ? 'Sin búsquedas guardadas'
+                      : '${usage.count} '
+                            '${usage.count == 1 ? "búsqueda guardada" : "búsquedas guardadas"}',
+                ),
+                subtitle: Text(
+                  empty
+                      ? 'Nada ocupando espacio todavía.'
+                      : '${_formatSize(usage.bytes)} en el dispositivo',
+                ),
+              ),
+              const Divider(height: 1, indent: 16, endIndent: 16),
+              ListTile(
+                leading: const Icon(Icons.phone_android),
+                title: const Text('Sólo en este teléfono'),
+                subtitle: const Text(
+                  'El historial no se sube a ningún servidor ni se '
+                  'sincroniza. Si desinstalas la app, se va con ella.',
+                ),
+                titleTextStyle: theme.textTheme.bodyLarge,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        OutlinedButton.icon(
+          onPressed: empty ? null : () => onClear(usage.count),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: empty ? null : theme.colorScheme.error,
+            side: BorderSide(
+              color: empty
+                  ? theme.colorScheme.outlineVariant
+                  : theme.colorScheme.error.withValues(alpha: 0.5),
+            ),
+          ),
+          icon: const Icon(Icons.delete_outline),
+          label: const Text('Borrar todo el historial'),
+        ),
+      ],
     );
   }
 }

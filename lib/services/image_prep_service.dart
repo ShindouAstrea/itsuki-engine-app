@@ -1,8 +1,11 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:image_cropper/image_cropper.dart';
 
+import '../models/picked_image.dart';
 import '../theme.dart';
 
 /// Deja la imagen lista para trace.moe: el usuario elige qué parte enviar y el
@@ -30,16 +33,29 @@ class ImagePrepService {
   /// 16:9 sale exactamente en 640x360, un cuadrado en 640x640.
   static const _maxSide = 640;
 
+  /// El recortador nativo trabaja sobre archivos, y en web no hay `dart:io`.
+  /// Allá el botón de recortar no se ofrece en vez de fallar al tocarlo.
+  static bool get isAvailable => !kIsWeb;
+
   /// Abre el recortador sobre [source].
   ///
-  /// Devuelve el archivo recortado, o null si el usuario cancela — cancelar
-  /// tiene que dejar todo como estaba, no mandar la foto entera igual.
-  Future<File?> crop(BuildContext context, File source) async {
-    final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
+  /// Devuelve la imagen recortada, o null si el usuario cancela — cancelar
+  /// deja la que ya estaba elegida.
+  Future<PickedImage?> crop(BuildContext context, PickedImage source) async {
+    // El tema se lee antes de cualquier await: después el context puede estar
+    // desmontado.
+    final dark = Theme.of(context).brightness == Brightness.dark;
+
+    // uCrop necesita un archivo de entrada, así que los bytes se vuelcan a uno
+    // temporal.
+    final temp = await getTemporaryDirectory();
+    final sourceFile = File(
+      '${temp.path}${Platform.pathSeparator}recorte_origen${source.extension}',
+    );
+    await sourceFile.writeAsBytes(source.bytes);
 
     final cropped = await ImageCropper().cropImage(
-      sourcePath: source.path,
+      sourcePath: sourceFile.path,
       maxWidth: _maxSide,
       maxHeight: _maxSide,
       compressFormat: ImageCompressFormat.jpg,
@@ -79,6 +95,11 @@ class ImagePrepService {
     );
 
     if (cropped == null) return null;
-    return File(cropped.path);
+    return PickedImage(
+      bytes: await cropped.readAsBytes(),
+      // El recortador siempre devuelve JPEG (compressFormat), así que el
+      // nombre lleva esa extensión y no la del original.
+      name: 'recorte.jpg',
+    );
   }
 }

@@ -1,8 +1,7 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../models/picked_image.dart';
 import '../models/saved_search.dart';
 import '../models/trace_result.dart';
 import '../services/history_service.dart';
@@ -30,7 +29,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final _history = HistoryService();
   final _prep = const ImagePrepService();
 
-  File? _picked;
+  PickedImage? _picked;
   bool _busy = false;
 
   Future<void> _pickImage() async {
@@ -48,10 +47,15 @@ class _HomeScreenState extends State<HomeScreen> {
         imageQuality: 90,
       );
       if (picked == null) return; // el usuario canceló
+      final image = PickedImage(
+        bytes: await picked.readAsBytes(),
+        name: picked.name,
+      );
+      if (!mounted) return;
       // Sin abrir el recortador: si la imagen ya es un fotograma limpio, no
       // hay nada que recortar y buscar tiene que ser inmediato. El recorte
       // queda a un toque, en el botón sobre la imagen.
-      setState(() => _picked = File(picked.path));
+      setState(() => _picked = image);
     } on Exception catch (error) {
       _showError('No se pudo abrir la galería: $error');
     }
@@ -78,7 +82,7 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       // Si esta misma imagen ya se buscó, el resultado está en el historial y
       // no hace falta gastar otra consulta.
-      final hash = await HistoryService.hashOf(image);
+      final hash = HistoryService.hashOf(image.bytes);
       final previous = await _history.findByHash(hash);
 
       if (previous != null) {
@@ -90,10 +94,14 @@ class _HomeScreenState extends State<HomeScreen> {
         final choice = await _askAboutPrevious(previous);
         if (choice == null) return; // cerró el diálogo
         if (choice == _RepeatChoice.openSaved) {
+          final saved = PickedImage(
+            bytes: await previous.imageFile.readAsBytes(),
+            name: previous.imageFileName,
+          );
           if (!mounted) return;
           await _openResult(
             results: previous.results,
-            image: previous.imageFile,
+            image: saved,
             hash: previous.imageHash,
             saved: previous,
           );
@@ -103,7 +111,7 @@ class _HomeScreenState extends State<HomeScreen> {
         setState(() => _busy = true);
       }
 
-      final results = await _api.searchByFile(image);
+      final results = await _api.search(image);
       if (!mounted) return;
       // La versión Expo dejaba un botón "Ver Resultados" que a veces había que
       // tocar dos veces porque el fetch aún no había resuelto. Aquí se navega
@@ -120,7 +128,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _openResult({
     required List<TraceResult> results,
-    required File image,
+    required PickedImage image,
     required String hash,
     SavedSearch? saved,
   }) async {
@@ -129,7 +137,7 @@ class _HomeScreenState extends State<HomeScreen> {
       MaterialPageRoute<void>(
         builder: (_) => ResponseScreen(
           results: results,
-          sourceImage: image,
+          source: image,
           imageHash: hash,
           saved: saved,
         ),
@@ -256,7 +264,7 @@ class _ImageSlot extends StatelessWidget {
     required this.onCrop,
   });
 
-  final File? image;
+  final PickedImage? image;
   final VoidCallback? onTap;
   final VoidCallback? onCrop;
 
@@ -284,7 +292,10 @@ class _ImageSlot extends StatelessWidget {
                     // contain y no cover: el cuadro es cuadrado y el recorte
                     // normalmente no lo es. Con cover se recortaba de nuevo en
                     // pantalla y no se veía el encuadre que se va a enviar.
-                    Image.file(picked, fit: BoxFit.contain),
+                    // Image.memory y no Image.file: en web Image.file
+                    // lanza una aserción y tiraba la app entera al
+                    // elegir una imagen.
+                    Image.memory(picked.bytes, fit: BoxFit.contain),
                     Align(
                       alignment: Alignment.bottomCenter,
                       child: Padding(
@@ -293,11 +304,14 @@ class _ImageSlot extends StatelessWidget {
                         // texto de arriba), así que el único atajo
                         // que falta es recortar. Buscar sin recortar
                         // es el camino por defecto.
-                        child: _SlotAction(
-                          icon: Icons.crop,
-                          label: 'Recortar',
-                          onTap: onCrop,
-                        ),
+                        // El recortador es nativo: en web no está.
+                        child: ImagePrepService.isAvailable
+                            ? _SlotAction(
+                                icon: Icons.crop,
+                                label: 'Recortar',
+                                onTap: onCrop,
+                              )
+                            : const SizedBox.shrink(),
                       ),
                     ),
                   ],

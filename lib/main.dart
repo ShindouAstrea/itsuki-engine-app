@@ -7,6 +7,7 @@ import 'screens/history_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
 import 'theme.dart';
+import 'theme_controller.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,28 +21,47 @@ Future<void> main() async {
     await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   }
 
-  runApp(const ItsukiEngineApp());
+  // Se lee antes de pintar nada para que la app no arranque en claro y salte a
+  // oscuro un cuadro después. Es leer un archivo chico y el splash nativo
+  // todavía está en pantalla.
+  final themeController = await ThemeController.load();
+
+  runApp(ItsukiEngineApp(themeController: themeController));
 }
 
 class ItsukiEngineApp extends StatelessWidget {
-  const ItsukiEngineApp({super.key});
+  const ItsukiEngineApp({super.key, required this.themeController});
+
+  final ThemeController themeController;
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Itsuki Engine',
-      debugShowCheckedModeBanner: false,
-      // El app.json forzaba "userInterfaceStyle": "light". Ahora sigue al
-      // sistema: el splash nativo ya tenía variantes de día y noche.
-      theme: buildAppTheme(),
-      darkTheme: buildAppTheme(brightness: Brightness.dark),
-      initialRoute: '/',
-      routes: {
-        '/': (_) => const HomeScreen(),
-        '/history': (_) => const HistoryScreen(),
-        '/settings': (_) => const SettingsScreen(),
-        '/about': (_) => const AboutScreen(),
-      },
+    // El scope va por fuera del MaterialApp para que lo alcancen las pantallas
+    // de las rutas, que se construyen bajo su Navigator. El
+    // ValueListenableBuilder es lo que hace que cambiar el modo repinte la app
+    // entera: el `child` de un InheritedNotifier no se reconstruye solo.
+    return ThemeControllerScope(
+      controller: themeController,
+      child: ValueListenableBuilder<ThemeMode>(
+        valueListenable: themeController,
+        builder: (context, themeMode, _) => MaterialApp(
+          title: 'Itsuki Engine',
+          debugShowCheckedModeBanner: false,
+          // El app.json forzaba "userInterfaceStyle": "light". Sigue siendo lo
+          // predeterminado, pero ahora Configuración puede pasarlo a oscuro o
+          // dejarlo siguiendo al sistema.
+          theme: buildAppTheme(),
+          darkTheme: buildAppTheme(brightness: Brightness.dark),
+          themeMode: themeMode,
+          initialRoute: '/',
+          routes: {
+            '/': (_) => const HomeScreen(),
+            '/history': (_) => const HistoryScreen(),
+            '/settings': (_) => const SettingsScreen(),
+            '/about': (_) => const AboutScreen(),
+          },
+        ),
+      ),
     );
   }
 }

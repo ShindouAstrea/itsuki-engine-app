@@ -1,10 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
+import '../models/picked_image.dart';
 import '../models/saved_search.dart';
 import '../models/trace_result.dart';
 
@@ -38,13 +42,18 @@ class HistoryService {
   Future<File> _index() async =>
       File('${(await _dir()).path}${Platform.pathSeparator}$_indexFile');
 
-  /// SHA-256 del contenido del archivo. Dos imágenes byte a byte idénticas dan
-  /// el mismo hash; una recomprimida o recortada, no.
-  static Future<String> hashOf(File image) async =>
-      sha256.convert(await image.readAsBytes()).toString();
+  /// El historial necesita una carpeta de datos, y en web `path_provider` no
+  /// tiene implementación. Ahí queda desactivado en vez de reventar.
+  static bool get isAvailable => !kIsWeb;
+
+  /// SHA-256 del contenido. Dos imágenes byte a byte idénticas dan el mismo
+  /// hash; una recomprimida o recortada, no.
+  static String hashOf(Uint8List bytes) => sha256.convert(bytes).toString();
 
   /// Todas las búsquedas guardadas, de la más reciente a la más antigua.
   Future<List<SavedSearch>> all() async {
+    if (!isAvailable) return const [];
+
     final index = await _index();
     if (!await index.exists()) return const [];
 
@@ -73,18 +82,21 @@ class HistoryService {
     return null;
   }
 
-  /// Copia la imagen al historial y guarda los resultados.
+  /// Escribe la imagen en el historial y guarda los resultados.
   Future<SavedSearch> save({
-    required File image,
+    required PickedImage image,
     required String hash,
     required List<TraceResult> results,
     DateTime? searchedAt,
   }) async {
     final dir = await _dir();
     final id = _uuid.v4();
-    final copy = await image.copy(
-      '${dir.path}${Platform.pathSeparator}$id${_extensionOf(image.path)}',
-    );
+
+    // Se escriben los bytes que ya se tienen en memoria en vez de copiar un
+    // archivo de origen: así no importa de dónde vino la imagen ni si ese
+    // archivo sigue existiendo.
+    final copy = File('${dir.path}${Platform.pathSeparator}$id${image.extension}');
+    await copy.writeAsBytes(image.bytes);
 
     final entry = SavedSearch(
       id: id,
@@ -121,6 +133,7 @@ class HistoryService {
 
   /// Cuánto ocupa el historial en disco, en bytes.
   Future<int> sizeInBytes() async {
+    if (!isAvailable) return 0;
     final dir = await _dir();
     var total = 0;
     await for (final entity in dir.list()) {
@@ -136,9 +149,4 @@ class HistoryService {
     );
   }
 
-  String _extensionOf(String path) {
-    final name = path.split(RegExp(r'[/\\]')).last;
-    final dot = name.lastIndexOf('.');
-    return dot <= 0 ? '.jpg' : name.substring(dot);
-  }
 }

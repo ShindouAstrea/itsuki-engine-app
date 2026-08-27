@@ -13,12 +13,27 @@ abstract final class AppColors {
   static const Color link = Color(0xFF4886E5);
   static const Color linkDark = Color(0xFF8AB4F8);
 
-  /// Verde y ámbar de la barra de confianza del resultado. Los tonos oscuros
-  /// no tienen contraste suficiente sobre fondo negro, así que se aclaran.
+  /// Verde, ámbar y rojo de la barra de confianza del resultado.
+  ///
+  /// Cada uno tiene dos tonos porque el mismo color no sirve en los dos temas:
+  /// los oscuros no se ven sobre fondo negro y los vivos no se ven sobre fondo
+  /// claro. Medidos contra la tarjeta de cada tema (el fondo sobre el que se
+  /// dibujan de verdad), todos pasan el 4.5:1 que pide WCAG para texto chico.
   static const Color high = Color(0xFF2E7D32);
   static const Color highDark = Color(0xFF6ABF6E);
-  static const Color medium = Color(0xFFEF6C00);
+
+  /// El ámbar del original (`#EF6C00`) daba 2.79:1 sobre la tarjeta clara: el
+  /// veredicto "coincidencia dudosa" se leía a medias justo en el caso en que
+  /// hay que mirarlo con atención. Este da 5.24:1 y sigue siendo ámbar.
+  static const Color medium = Color(0xFFA64B00);
   static const Color mediumDark = Color(0xFFFFB74D);
+
+  /// Rojo del match poco confiable. Antes se usaba [accent] en los dos temas y
+  /// en ninguno alcanzaba: 3.56:1 sobre la tarjeta clara y 4.36:1 sobre la
+  /// oscura. Estos dos son el mismo rojo corrido hacia cada fondo (5.17:1 y
+  /// 5.25:1). El [accent] de los botones no cambia: ahí es fondo, no texto.
+  static const Color low = Color(0xFFC62139);
+  static const Color lowDark = Color(0xFFF4657A);
 
   static Color linkColor(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark ? linkDark : link;
@@ -41,7 +56,7 @@ Color similarityColor(double similarity, Brightness brightness) {
   final dark = brightness == Brightness.dark;
   if (similarity >= 0.90) return dark ? AppColors.highDark : AppColors.high;
   if (similarity >= 0.80) return dark ? AppColors.mediumDark : AppColors.medium;
-  return AppColors.accent;
+  return dark ? AppColors.lowDark : AppColors.low;
 }
 
 ThemeData buildAppTheme({Brightness brightness = Brightness.light}) {

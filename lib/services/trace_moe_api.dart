@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
+import '../models/picked_image.dart';
 import '../models/trace_result.dart';
 
 /// Error de negocio de la búsqueda; su mensaje es apto para mostrar al usuario.
@@ -34,9 +35,11 @@ class TraceMoeApi {
   /// El proyecto Expo subía la imagen a Firebase Storage y le pasaba la URL
   /// pública a la API, que iba a descargarla. La API acepta el archivo directo
   /// por multipart, así que ese rodeo (y toda la dependencia de Firebase) sobra.
-  Future<List<TraceResult>> searchByFile(File image) async {
-    final length = await image.length();
-    if (length > _maxUploadBytes) {
+  ///
+  /// Recibe bytes y no un `File` para que funcione igual en web, donde
+  /// `dart:io` no existe.
+  Future<List<TraceResult>> search(PickedImage image) async {
+    if (image.bytes.length > _maxUploadBytes) {
       throw TraceMoeException(
         'La imagen pesa más de 25 MB, que es el máximo que acepta trace.moe.',
       );
@@ -44,7 +47,11 @@ class TraceMoeApi {
 
     final request = http.MultipartRequest('POST', _endpoint)
       ..files.add(
-        await http.MultipartFile.fromPath('image', image.path),
+        http.MultipartFile.fromBytes(
+          'image',
+          image.bytes,
+          filename: image.name,
+        ),
       );
 
     final http.Response response;

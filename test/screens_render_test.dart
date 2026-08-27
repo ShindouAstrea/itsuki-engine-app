@@ -1,7 +1,9 @@
-import 'dart:io';
+import 'dart:typed_data';
+
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:itsukiengine/models/picked_image.dart';
 import 'package:itsukiengine/models/trace_result.dart';
 import 'package:itsukiengine/screens/home_screen.dart';
 import 'package:itsukiengine/screens/more_results_screen.dart';
@@ -89,7 +91,7 @@ void main() {
         wrap(
           ResponseScreen(
             results: results,
-            sourceImage: File('no-existe.jpg'),
+            source: _blankImage(),
             imageHash: 'abc',
           ),
         ),
@@ -133,7 +135,7 @@ void main() {
                 similarity: similarity,
               ),
             ],
-            sourceImage: File('no-existe.jpg'),
+            source: _blankImage(),
             imageHash: 'abc',
           ),
         ),
@@ -149,7 +151,7 @@ void main() {
       wrap(
         ResponseScreen(
           results: results,
-          sourceImage: File('no-existe.jpg'),
+          source: _blankImage(),
           imageHash: 'abc',
         ),
         brightness: Brightness.dark,
@@ -158,5 +160,30 @@ void main() {
     );
 
     expect(find.text('94.31%'), findsOneWidget);
+
+    // Las otras dos pantallas que no tocan disco ni red, también en oscuro:
+    // así ninguna queda sin pasar por el tema alternativo.
+    await pumpAt(
+      tester,
+      wrap(const HomeScreen(), brightness: Brightness.dark),
+      const Size(360, 640),
+    );
+    expect(find.text('Toca para elegir una imagen'), findsOneWidget);
+
+    await pumpAt(
+      tester,
+      wrap(
+        MoreResultsScreen(results: results.skip(1).toList()),
+        brightness: Brightness.dark,
+      ),
+      const Size(360, 640),
+    );
+    expect(find.text('81.2%'), findsOneWidget);
   });
 }
+
+/// Una imagen mínima para las pantallas que muestran "tu imagen". No hace
+/// falta que decodifique: `Image.memory` cae al `errorBuilder` y ahí se dibuja
+/// el placeholder, que es justo lo que hay que poder renderizar sin romperse.
+PickedImage _blankImage() =>
+    PickedImage(bytes: Uint8List.fromList([0, 1, 2, 3]), name: 'prueba.jpg');

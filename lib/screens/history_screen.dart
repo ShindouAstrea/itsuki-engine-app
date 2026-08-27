@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../models/picked_image.dart';
 import '../models/saved_search.dart';
 import '../services/history_service.dart';
 import '../utils/date_label.dart';
@@ -30,12 +31,20 @@ class _HistoryScreenState extends State<HistoryScreen> {
   void _reload() => setState(() => _entries = _history.all());
 
   Future<void> _open(SavedSearch entry) async {
+    // La pantalla de resultado trabaja con bytes, no con rutas, así que la
+    // imagen guardada se lee acá antes de abrirla.
+    final source = PickedImage(
+      bytes: await entry.imageFile.readAsBytes(),
+      name: entry.imageFileName,
+    );
+    if (!mounted) return;
+
     await Navigator.push(
       context,
       MaterialPageRoute<void>(
         builder: (_) => ResponseScreen(
           results: entry.results,
-          sourceImage: entry.imageFile,
+          source: source,
           imageHash: entry.imageHash,
           saved: entry,
         ),
@@ -177,6 +186,16 @@ class _EmptyHistory extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!HistoryService.isAvailable) {
+      return const EmptyState(
+        icon: Icons.public_off,
+        title: 'El historial no funciona en el navegador',
+        message: 'Guardar búsquedas necesita una carpeta de datos en el '
+            'dispositivo, y en web no la hay. Buscar sí funciona; el historial '
+            'está sólo en Android y iOS.',
+      );
+    }
+
     return EmptyState(
       icon: Icons.bookmark_border,
       title: 'No hay búsquedas guardadas',

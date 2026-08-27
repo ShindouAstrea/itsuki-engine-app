@@ -2,8 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
 
+import '../models/picked_image.dart';
 import '../models/saved_search.dart';
 import '../models/trace_result.dart';
 import '../services/history_service.dart';
@@ -19,17 +19,17 @@ class ResponseScreen extends StatefulWidget {
   const ResponseScreen({
     super.key,
     required this.results,
-    required this.sourceImage,
+    required this.source,
     required this.imageHash,
     this.saved,
   });
 
   final List<TraceResult> results;
 
-  /// La imagen que se buscó. Se copia al historial al guardar.
-  final File sourceImage;
+  /// La imagen que se buscó. Se escribe al historial al guardar.
+  final PickedImage source;
 
-  /// SHA-256 de [sourceImage], ya calculado por quien abrió esta pantalla.
+  /// SHA-256 de [source], ya calculado por quien abrió esta pantalla.
   final String imageHash;
 
   /// La entrada del historial, si esta búsqueda ya está guardada.
@@ -43,18 +43,12 @@ class _ResponseScreenState extends State<ResponseScreen> {
   final _history = HistoryService();
 
   SavedSearch? _saved;
-
-  /// De dónde se copia la imagen al guardar. Cambia al quitar del historial:
-  /// ahí se borra la copia que vivía en la carpeta del historial, así que se
-  /// pasa a apuntar a una en temporales para que volver a guardar funcione.
-  late File _source;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
     _saved = widget.saved;
-    _source = widget.sourceImage;
   }
 
   bool get _isSaved => _saved != null;
@@ -66,19 +60,15 @@ class _ResponseScreenState extends State<ResponseScreen> {
     try {
       final current = _saved;
       if (current != null) {
-        if (_source.path == current.imagePath) {
-          final temp = await getTemporaryDirectory();
-          _source = await _source.copy(
-            '${temp.path}${Platform.pathSeparator}${current.imageFileName}',
-          );
-        }
+        // Antes había que copiar la imagen a temporales antes de borrarla, o
+        // volver a guardar fallaba. Ya no: los bytes están en memoria.
         await _history.delete(current.id);
         if (!mounted) return;
         setState(() => _saved = null);
         _notify('Quitado del historial');
       } else {
         final entry = await _history.save(
-          image: _source,
+          image: widget.source,
           hash: widget.imageHash,
           results: widget.results,
         );
@@ -109,11 +99,15 @@ class _ResponseScreenState extends State<ResponseScreen> {
       appBar: AppBar(
         title: const Text('Resultado'),
         actions: [
-          IconButton(
-            onPressed: _saving ? null : _toggleSaved,
-            tooltip: _isSaved ? 'Quitar del historial' : 'Guardar en historial',
-            icon: Icon(_isSaved ? Icons.bookmark : Icons.bookmark_border),
-          ),
+          // En web no hay historial, así que el marcador no se ofrece en vez
+          // de fallar al tocarlo.
+          if (HistoryService.isAvailable)
+            IconButton(
+              onPressed: _saving ? null : _toggleSaved,
+              tooltip:
+                  _isSaved ? 'Quitar del historial' : 'Guardar en historial',
+              icon: Icon(_isSaved ? Icons.bookmark : Icons.bookmark_border),
+            ),
         ],
       ),
       body: SafeArea(
@@ -128,10 +122,10 @@ class _ResponseScreenState extends State<ResponseScreen> {
                   // Las dos imágenes juntas: la que buscaste y el fotograma que
                   // encontró. Comparar a ojo es la forma más rápida de saber si
                   // el resultado sirve.
-                  // _source, no widget.sourceImage: al quitar del historial la
-                  // copia de esa carpeta se borra y _source pasa a la de
-                  // temporales.
-                  _Comparison(source: _source, matchUrl: best.imageUrl),
+                  _Comparison(
+                    source: widget.source,
+                    matchUrl: best.imageUrl,
+                  ),
                   const SizedBox(height: 20),
                   Card(
                     child: Padding(
@@ -191,7 +185,7 @@ class _ResponseScreenState extends State<ResponseScreen> {
 class _Comparison extends StatelessWidget {
   const _Comparison({required this.source, required this.matchUrl});
 
-  final File source;
+  final PickedImage source;
   final String matchUrl;
 
   @override
@@ -213,8 +207,9 @@ class _Comparison extends StatelessWidget {
         const SizedBox(height: 10),
         _Framed(
           label: 'Tu imagen',
-          child: Image.file(
-            source,
+          // Image.memory: Image.file no existe en web.
+          child: Image.memory(
+            source.bytes,
             fit: BoxFit.cover,
             errorBuilder: (_, _, _) => const _ImagePlaceholder(),
           ),

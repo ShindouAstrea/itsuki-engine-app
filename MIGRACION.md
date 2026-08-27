@@ -9,6 +9,7 @@ como referencia; este proyecto es independiente.
 |---|---|
 | Pantallas portadas (Inicio, Resultado, Más resultados, Acerca de, Historial, Configuración) | Hecho |
 | Drawer, tema y colores (`#280C3D` / `#E94057`) | Hecho |
+| Modo claro / oscuro / automático, elegible en Configuración y guardado en el dispositivo | Hecho |
 | Selección de imagen y búsqueda en trace.moe | Hecho |
 | Historial local de búsquedas y pantalla de Configuración | Hecho |
 | Ícono de launcher (legacy + adaptativo) y splash nativo | Hecho |
@@ -210,12 +211,47 @@ El `--web-hostname 0.0.0.0` importa: atado sólo a `127.0.0.1`, en Windows
 fuera de pantalla completa. La promesa fallaba, `runApp` nunca corría y no había
 nada que ver ni error visible. Ahora ese bloqueo se salta con `kIsWeb`.
 
-**No es un objetivo de publicación**, y ahora hay algo mejor: con el emulador
-andando se puede probar la app de verdad. `path_provider` no tiene implementación
-web, así que la carpeta de datos no existe y el historial aparece siempre
-vacío ahí, y `image_picker` devuelve rutas que `dart:io` no puede leer. Sirve
-para revisar pantallas, tema y navegación; para probar el historial hay que
-usar Android o iOS.
+**No es un objetivo de publicación**, pero **buscar sí funciona** en el
+navegador. Lo que no está ahí:
+
+| | En web | Por qué |
+|---|---|---|
+| Elegir imagen y buscar | Funciona | — |
+| Historial | No | `path_provider` no tiene implementación web |
+| Recortar | No | el recortador es una pantalla nativa |
+
+Las dos cosas que faltan se detectan con `HistoryService.isAvailable` y
+`ImagePrepService.isAvailable`: en web el marcador y el botón de recortar no se
+dibujan, y el Historial explica por qué está vacío, en vez de ofrecer botones
+que fallan al tocarlos.
+
+### El crash de `Image.file`
+
+La primera versión se caía apenas elegías una imagen:
+
+```
+Assertion failed: !kIsWeb
+"Image.file is not supported on Flutter Web."
+```
+
+La app guardaba la imagen elegida como un `File` de `dart:io` y la dibujaba con
+`Image.file`. En web eso es una aserción, no un error recuperable: la pantalla
+entera se cae.
+
+El arreglo no fue tapar el `Image.file` con un `if (kIsWeb)`, sino cambiar lo
+que se guarda: ahora la imagen elegida es un
+[PickedImage](lib/models/picked_image.dart) con **bytes** en vez de una ruta.
+`Image.memory` funciona en las tres plataformas, el multipart se arma con
+`MultipartFile.fromBytes`, y el hash del historial sale de esos mismos bytes.
+
+De paso desapareció un parche feo: al quitar algo del historial había que
+copiar su imagen a temporales antes de borrarla, porque si no, volver a
+guardarla fallaba — el archivo de origen ya no existía. Con los bytes en
+memoria ese problema no existe.
+
+> **Ningún test de Dart podía cazar esto.** `kIsWeb` es una constante de
+> compilación: en los tests de VM vale `false`, así que `Image.file` nunca
+> lanza ahí. La única forma de verlo es compilar para web y abrir la página.
 
 ## Repaso visual
 
