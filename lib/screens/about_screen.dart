@@ -16,12 +16,14 @@ class AboutScreen extends StatefulWidget {
 
 class _AboutScreenState extends State<AboutScreen> {
   static const _docsUrl = 'https://soruly.github.io/trace.moe-api/#/docs';
+  static const _anilistUrl = 'https://anilist.co';
   static const _mailUrl =
       'mailto:jose.silva.a@mail.pucv.cl?subject=Duda sobre Itsuki engine App';
 
   // Los recognizers se crean una vez y se liberan en dispose: si se construyen
   // dentro de build() quedan colgando en cada rebuild.
   late final TapGestureRecognizer _docsTap;
+  late final TapGestureRecognizer _anilistTap;
   late final TapGestureRecognizer _mailTap;
 
   // El original tenía la versión escrita a mano ("2.1.0") y ya se había
@@ -32,6 +34,7 @@ class _AboutScreenState extends State<AboutScreen> {
   void initState() {
     super.initState();
     _docsTap = TapGestureRecognizer()..onTap = () => _open(_docsUrl);
+    _anilistTap = TapGestureRecognizer()..onTap = () => _open(_anilistUrl);
     _mailTap = TapGestureRecognizer()..onTap = () => _open(_mailUrl);
     _loadVersion();
   }
@@ -39,6 +42,7 @@ class _AboutScreenState extends State<AboutScreen> {
   @override
   void dispose() {
     _docsTap.dispose();
+    _anilistTap.dispose();
     _mailTap.dispose();
     super.dispose();
   }
@@ -117,6 +121,26 @@ class _AboutScreenState extends State<AboutScreen> {
                             'interpretación de las imágenes subidas desde esta '
                             'aplicación.',
                       ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                // Los títulos, las portadas y los enlaces del resultado salen
+                // de AniList, que trace.moe adjunta a cada coincidencia.
+                Text.rich(
+                  TextSpan(
+                    style: body,
+                    children: [
+                      const TextSpan(
+                        text: 'Los títulos, las portadas y los datos de cada '
+                            'serie vienen de ',
+                      ),
+                      TextSpan(
+                        text: 'AniList',
+                        style: link,
+                        recognizer: _anilistTap,
+                      ),
+                      const TextSpan(text: '.'),
                     ],
                   ),
                 ),

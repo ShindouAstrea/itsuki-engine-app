@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:itsukiengine/models/anilist_info.dart';
 import 'package:itsukiengine/models/saved_search.dart';
 import 'package:itsukiengine/models/trace_result.dart';
 
@@ -74,5 +75,100 @@ void main() {
     expect(second.episode, isNull);
     expect(second.timestamp, isNull);
     expect(second.similarityPercent, '51.00');
+  });
+
+  /// Lo que teclea el usuario en el buscador del historial.
+  group('buscar en el historial', () {
+    SavedSearch conAnime({
+      required String romaji,
+      String? english,
+      List<String> synonyms = const [],
+      String filename = 'archivo.mkv',
+      String otroFilename = 'otra_cosa.mkv',
+    }) {
+      return SavedSearch(
+        id: 'x',
+        searchedAt: DateTime(2026, 8, 26),
+        imagePath: '/h/x.jpg',
+        imageHash: 'abc',
+        results: [
+          TraceResult(
+            filename: filename,
+            imageUrl: '',
+            videoUrl: '',
+            similarity: 0.9,
+            anilist: AnilistInfo.fromJson({
+              'id': 1,
+              'title': {'romaji': romaji, 'english': english},
+              'synonyms': synonyms,
+            }),
+          ),
+          TraceResult(
+            filename: otroFilename,
+            imageUrl: '',
+            videoUrl: '',
+            similarity: 0.4,
+          ),
+        ],
+      );
+    }
+
+    test('encuentra por título, sin importar mayúsculas', () {
+      final saved = conAnime(romaji: 'Bocchi the Rock!');
+
+      expect(saved.matches('bocchi'), isTrue);
+      expect(saved.matches('ROCK'), isTrue);
+      expect(saved.matches('naruto'), isFalse);
+    });
+
+    test('el buscador vacío no filtra nada', () {
+      expect(conAnime(romaji: 'x').matches(''), isTrue);
+      expect(conAnime(romaji: 'x').matches('   '), isTrue);
+    });
+
+    test('la puntuación no hace fallar la búsqueda', () {
+      // "Re:ZERO" y "Re Zero" son la misma serie escrita de dos maneras, y
+      // nadie va a teclear los dos puntos.
+      final saved = conAnime(romaji: 'Re:ZERO -Starting Life in Another World-');
+
+      expect(saved.matches('rezero'), isTrue);
+      expect(saved.matches('re zero'), isTrue);
+      expect(saved.matches('starting life'), isTrue);
+    });
+
+    test('las tildes no hacen falta', () {
+      final saved = conAnime(romaji: 'Pokémon', english: 'Pokemon');
+
+      expect(saved.matches('pokemon'), isTrue);
+      expect(saved.matches('pokémon'), isTrue);
+    });
+
+    test('encuentra por título alternativo y por título en inglés', () {
+      final saved = conAnime(
+        romaji: 'Gochuumon wa Usagi desu ka??',
+        english: 'Is the Order a Rabbit?',
+        synonyms: ['Gochiusa'],
+      );
+
+      expect(saved.matches('gochiusa'), isTrue);
+      expect(saved.matches('order a rabbit'), isTrue);
+    });
+
+    test('encuentra por el nombre del archivo', () {
+      // Es lo único que tienen las búsquedas guardadas antes de que la app
+      // pidiera los datos de AniList.
+      final saved = conAnime(romaji: 'Serie', filename: '[Judas] Kaguya 05.mkv');
+
+      expect(saved.matches('judas'), isTrue);
+      expect(saved.matches('kaguya'), isTrue);
+    });
+
+    test('también mira las coincidencias que no eran la principal', () {
+      // Si el resultado bueno era el tercero de la lista, buscarlo por su
+      // nombre tiene que encontrar igual la entrada donde está.
+      final saved = conAnime(romaji: 'La principal', otroFilename: 'Chainsaw');
+
+      expect(saved.matches('chainsaw'), isTrue);
+    });
   });
 }

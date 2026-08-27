@@ -1,3 +1,5 @@
+import 'anilist_info.dart';
+
 /// Un resultado devuelto por la API de trace.moe.
 ///
 /// Referencia: https://soruly.github.io/trace.moe-api/#/docs
@@ -10,9 +12,11 @@ class TraceResult {
     this.episode,
     this.from,
     this.to,
+    this.anilist,
   });
 
-  /// Nombre del archivo original del anime (lo que la app muestra como "nombre").
+  /// Nombre del archivo original del anime. Es el nombre del release, no un
+  /// título: cuando hay [anilist] pasa a ser un dato secundario.
   final String filename;
 
   /// Miniatura del frame que hizo match.
@@ -31,6 +35,19 @@ class TraceResult {
   final double? from;
   final double? to;
 
+  /// El anime al que pertenece el fotograma. Es null en las entradas del
+  /// historial guardadas antes de que la app pidiera `anilistInfo`, y en
+  /// cualquier respuesta donde trace.moe no supo a qué serie corresponde.
+  final AnilistInfo? anilist;
+
+  /// Con qué encabezar el resultado: el título de la serie si se conoce y, si
+  /// no, lo único que hay, que es el nombre del archivo.
+  String get title => anilist?.displayTitle ?? filename;
+
+  /// Si el título está marcado como +18 en AniList. Lo desconocido no se marca:
+  /// sin metadatos no hay con qué decidir.
+  bool get isAdult => anilist?.isAdult ?? false;
+
   /// Similitud lista para mostrar, ej. "94.31".
   String get similarityPercent => (similarity * 100).toStringAsFixed(2);
 
@@ -43,6 +60,28 @@ class TraceResult {
     return '$minutes:$seconds';
   }
 
+  /// El clip de la escena, en el tamaño grande.
+  ///
+  /// Sin `mute`: el audio es la otra mitad de la confirmación (reconocer la
+  /// voz o la música dice tanto como ver el cuadro), así que el clip se pide
+  /// completo y quien decide si suena es el reproductor.
+  ///
+  /// Null cuando la API no dio video, que es lo que pasa con las entradas de
+  /// historial viejas y con las coincidencias sin preview.
+  Uri? get previewVideoUri {
+    if (videoUrl.isEmpty) return null;
+    final base = Uri.tryParse(videoUrl);
+    if (base == null || !base.hasScheme) return null;
+    return base.replace(queryParameters: {...base.queryParameters, 'size': 'l'});
+  }
+
+  /// Todo el texto por el que esta coincidencia se puede encontrar en el
+  /// buscador del historial.
+  Iterable<String> get searchableText => [
+        filename,
+        ...?anilist?.searchableText,
+      ];
+
   /// Lo que se persiste en el historial. Usa las mismas claves que la
   /// API para que `fromJson` sirva igual para la respuesta y para el
   /// archivo guardado.
@@ -54,6 +93,7 @@ class TraceResult {
         'episode': episode,
         'from': from,
         'to': to,
+        'anilist': anilist?.toJson(),
       };
 
   factory TraceResult.fromJson(Map<String, dynamic> json) {
@@ -66,6 +106,7 @@ class TraceResult {
       episode: episode?.toString(),
       from: (json['from'] as num?)?.toDouble(),
       to: (json['to'] as num?)?.toDouble(),
+      anilist: AnilistInfo.fromJson(json['anilist']),
     );
   }
 }

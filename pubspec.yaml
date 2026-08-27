@@ -54,6 +54,18 @@ dependencies:
   # imagen, que es como se detecta que una busqueda ya se hizo antes.
   path_provider: ^2.1.6
   crypto: ^3.0.7
+  # Reproduce el clip de la escena encontrada. trace.moe devuelve, ademas de
+  # la miniatura, unos segundos de video del momento exacto del match: es lo
+  # que termina de confirmar que el resultado es el correcto.
+  video_player: ^2.14.0
+  # Deja que Itsuki aparezca en la hoja de "compartir" del sistema, para que la
+  # captura que viste en otra app llegue directo a la busqueda.
+  #
+  # Version fija y no ^: la 1.9.0 se compila contra la API 37 y obliga a subir
+  # el compileSdk de la app (ver android/app/build.gradle.kts). Que un ^ traiga
+  # sola la proxima que suba otra vez el minimo no es algo que deba pasar sin
+  # mirarlo.
+  receive_sharing_intent: 1.9.0
 
 dev_dependencies:
   flutter_test:

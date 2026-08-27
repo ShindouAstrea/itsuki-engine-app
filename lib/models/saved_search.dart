@@ -35,11 +35,52 @@ class SavedSearch {
   /// La coincidencia más alta, que es la que se muestra como resultado.
   TraceResult get best => results.first;
 
+  /// Con qué se lista esta entrada: el título del anime, o el nombre del
+  /// archivo si la búsqueda es anterior a que la app pidiera los datos de
+  /// AniList.
+  String get title => best.title;
+
   File get imageFile => File(imagePath);
 
   /// Se parte por ambos separadores: la ruta se arma en Android/iOS (`/`) pero
   /// los tests corren en el escritorio, donde Platform.pathSeparator es otro.
   String get imageFileName => imagePath.split(RegExp(r'[/\\]')).last;
+
+  /// Si esta entrada responde a lo que se escribió en el buscador del
+  /// historial.
+  ///
+  /// Se mira la coincidencia principal y también las otras: si el resultado
+  /// bueno era el tercero de la lista, buscarlo por su título tiene que
+  /// encontrar igual la entrada donde está.
+  bool matches(String query) {
+    final needle = _fold(query);
+    if (needle.isEmpty) return true;
+    return results
+        .expand((r) => r.searchableText)
+        .any((text) => _fold(text).contains(needle));
+  }
+
+  /// Minúsculas y sin tildes, para que "pokemon" encuentre "Pokémon" y
+  /// "Re:ZERO" se encuentre escribiendo "rezero".
+  static String _fold(String text) {
+    const acentos = 'áàäâãéèëêíìïîóòöôõúùüûñçÁÀÄÂÃÉÈËÊÍÌÏÎÓÒÖÔÕÚÙÜÛÑÇ';
+    const planas = 'aaaaaeeeeiiiiooooouuuuncAAAAAEEEEIIIIOOOOOUUUUNC';
+
+    final buffer = StringBuffer();
+    for (final rune in text.toLowerCase().runes) {
+      final char = String.fromCharCode(rune);
+      final index = acentos.indexOf(char);
+      if (index >= 0) {
+        buffer.write(planas[index]);
+      } else if (RegExp(r'[a-z0-9぀-ヿ一-鿿]').hasMatch(char)) {
+        // Se conservan letras, números y kana/kanji; el resto (espacios,
+        // guiones, dos puntos, corchetes del nombre del release) se descarta
+        // para que la puntuación no haga fallar la coincidencia.
+        buffer.write(char);
+      }
+    }
+    return buffer.toString();
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,

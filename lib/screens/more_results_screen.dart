@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/trace_result.dart';
+import '../widgets/adult_badge.dart';
 import '../widgets/similarity_badge.dart';
 
 /// Lista con el resto de coincidencias. Equivale a MoreResponseView.js
@@ -51,12 +52,12 @@ class _ResultCard extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () async {
-          await Clipboard.setData(ClipboardData(text: result.filename));
+          await Clipboard.setData(ClipboardData(text: result.title));
           if (!context.mounted) return;
           ScaffoldMessenger.of(context)
             ..hideCurrentSnackBar()
             ..showSnackBar(
-              const SnackBar(content: Text('Nombre copiado al portapapeles')),
+              const SnackBar(content: Text('Copiado al portapapeles')),
             );
         },
         child: Row(
@@ -82,7 +83,7 @@ class _ResultCard extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Text(
-                      result.filename,
+                      result.title,
                       style: theme.textTheme.bodyMedium,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
@@ -97,6 +98,7 @@ class _ResultCard extends StatelessWidget {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         SimilarityChip(similarity: result.similarity),
+                        if (result.isAdult) const AdultBadge(compact: true),
                         if (result.episode != null)
                           ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 96),

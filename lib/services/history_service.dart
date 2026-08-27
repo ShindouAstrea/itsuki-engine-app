@@ -74,6 +74,13 @@ class HistoryService {
     }
   }
 
+  /// Las entradas que responden a [query], en el mismo orden que [all].
+  Future<List<SavedSearch>> search(String query) async {
+    final entries = await all();
+    if (query.trim().isEmpty) return entries;
+    return entries.where((entry) => entry.matches(query)).toList();
+  }
+
   /// La búsqueda guardada para esa imagen, o null si nunca se buscó.
   Future<SavedSearch?> findByHash(String hash) async {
     for (final entry in await all()) {
@@ -83,12 +90,38 @@ class HistoryService {
   }
 
   /// Escribe la imagen en el historial y guarda los resultados.
+  ///
+  /// Si esa imagen ya estaba guardada no se duplica: se conservan la misma
+  /// entrada y la misma copia de la imagen, y se les pone el resultado nuevo.
+  /// Con el autoguardado, repetir una búsqueda pasa por acá cada vez, y quien
+  /// eligió "buscar de nuevo" sobre una imagen que ya estaba en el historial
+  /// espera quedarse con lo que acaba de responder la API.
   Future<SavedSearch> save({
     required PickedImage image,
     required String hash,
     required List<TraceResult> results,
     DateTime? searchedAt,
   }) async {
+    // Una sola lectura del índice para las dos cosas que hacen falta: mirar si
+    // ya estaba y reescribirlo con la entrada adelante.
+    final entries = await all();
+
+    final previous = entries.where((e) => e.imageHash == hash).firstOrNull;
+    if (previous != null) {
+      final updated = SavedSearch(
+        id: previous.id,
+        searchedAt: searchedAt ?? DateTime.now(),
+        imagePath: previous.imagePath,
+        imageHash: hash,
+        results: results,
+      );
+      await _write([
+        updated,
+        ...entries.where((e) => e.id != previous.id),
+      ]);
+      return updated;
+    }
+
     final dir = await _dir();
     final id = _uuid.v4();
 
@@ -106,7 +139,7 @@ class HistoryService {
       results: results,
     );
 
-    await _write([entry, ...await all()]);
+    await _write([entry, ...entries]);
     return entry;
   }
 
@@ -148,5 +181,4 @@ class HistoryService {
       jsonEncode(entries.map((e) => e.toJson()).toList()),
     );
   }
-
 }

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:itsukiengine/preferences_controller.dart';
 import 'package:itsukiengine/screens/settings_screen.dart';
 import 'package:itsukiengine/services/settings_service.dart';
 import 'package:itsukiengine/theme.dart';
@@ -79,6 +80,105 @@ void main() {
         await settings.writeThemeMode(ThemeMode.dark); // no debe lanzar
       },
     );
+  });
+
+  group('preferencias de búsqueda', () {
+    test('de fábrica se guarda todo y no se filtra nada', () async {
+      final prefs = await settings.readPreferences();
+
+      // El guardado automático viene puesto: es lo que hace que repetir una
+      // imagen no gaste otra de las 100 búsquedas diarias.
+      expect(prefs.autoSave, isTrue);
+      expect(prefs.hideAdult, isFalse);
+      expect(prefs.apiKey, '');
+    });
+
+    test('lo guardado se vuelve a leer', () async {
+      await settings.writePreferences(
+        const AppPreferences(
+          autoSave: false,
+          hideAdult: true,
+          apiKey: 'mi-clave',
+        ),
+      );
+
+      final prefs = await settings.readPreferences();
+      expect(prefs.autoSave, isFalse);
+      expect(prefs.hideAdult, isTrue);
+      expect(prefs.apiKey, 'mi-clave');
+    });
+
+    test('guardar unas no borra las otras', () async {
+      // Las preferencias y el modo de color comparten archivo: escribir uno
+      // reemplazando el JSON entero se llevaba puesto al otro.
+      await settings.writeThemeMode(ThemeMode.dark);
+      await settings.writePreferences(const AppPreferences(hideAdult: true));
+
+      expect(await settings.readThemeMode(), ThemeMode.dark);
+      expect((await settings.readPreferences()).hideAdult, isTrue);
+
+      await settings.writeThemeMode(ThemeMode.system);
+      expect((await settings.readPreferences()).hideAdult, isTrue);
+    });
+
+    test('un archivo de una versión anterior no necesita migración', () async {
+      // Así se ve ajustes.json antes de que existieran estas preferencias.
+      await ajustes().writeAsString('{"themeMode":"dark"}');
+
+      final prefs = await settings.readPreferences();
+      expect(prefs.autoSave, isTrue);
+      expect(prefs.hideAdult, isFalse);
+      expect(await settings.readThemeMode(), ThemeMode.dark);
+    });
+
+    test('valores de tipo raro caen al default', () async {
+      await ajustes().writeAsString('{"autoSave":"sí","apiKey":42}');
+
+      final prefs = await settings.readPreferences();
+      expect(prefs.autoSave, isTrue);
+      expect(prefs.apiKey, '');
+    });
+  });
+
+  group('PreferencesController', () {
+    test('load arranca con lo que había guardado', () async {
+      await settings.writePreferences(const AppPreferences(hideAdult: true));
+
+      final controller = await PreferencesController.load(settings);
+      expect(controller.value.hideAdult, isTrue);
+    });
+
+    test('update avisa a los oyentes y deja el valor en disco', () async {
+      final controller = await PreferencesController.load(settings);
+      var avisos = 0;
+      controller.addListener(() => avisos++);
+
+      await controller.update(autoSave: false);
+
+      expect(controller.value.autoSave, isFalse);
+      // Lo que no se tocó sigue como estaba.
+      expect(controller.value.hideAdult, isFalse);
+      expect(avisos, 1);
+      expect((await settings.readPreferences()).autoSave, isFalse);
+    });
+
+    test('guardar lo mismo que ya estaba no avisa a nadie', () async {
+      final controller = await PreferencesController.load(settings);
+      var avisos = 0;
+      controller.addListener(() => avisos++);
+
+      await controller.update(autoSave: true);
+
+      expect(avisos, 0);
+    });
+
+    test('la clave se guarda sin espacios de más', () async {
+      // Una clave pegada desde otro lado se trae espacios y saltos de línea.
+      final controller = await PreferencesController.load(settings);
+      await controller.update(apiKey: '  clave  ');
+
+      expect(controller.value.apiKey, 'clave');
+    });
   });
 
   group('ThemeController', () {

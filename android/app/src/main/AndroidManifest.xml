@@ -7,10 +7,14 @@
         android:label="Itsuki Engine"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <!-- launchMode singleTask y no el singleTop que trae la plantilla de
+             Flutter: es lo que pide receive_sharing_intent para que compartir
+             una imagen desde otra app reuse la instancia que ya está corriendo
+             en vez de abrir una segunda encima. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:taskAffinity=""
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
@@ -27,6 +31,29 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+
+            <!-- Con esto Itsuki aparece en la hoja de "compartir" del sistema
+                 cuando lo que se comparte es una imagen: la captura que viste
+                 en Twitter o en el chat llega directo a la pantalla de
+                 búsqueda, sin pasar por guardarla en la galería.
+
+                 Sólo image/*: compartirle un PDF o un enlace no tendría nada
+                 que buscar. SEND_MULTIPLE va aparte porque es otra acción; de
+                 un envío de varias se toma la primera imagen.
+
+                 No hace falta permiso de almacenamiento: el sistema entrega
+                 la imagen con un permiso temporal sobre su content:// y el
+                 plugin la copia a la caché de la app. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="image/*"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="image/*"/>
             </intent-filter>
         </activity>
         <!-- Pantalla de recorte de image_cropper (uCrop). El paquete la exige

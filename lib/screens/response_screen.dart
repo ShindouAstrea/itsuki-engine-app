@@ -2,19 +2,24 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../models/anilist_info.dart';
 import '../models/picked_image.dart';
 import '../models/saved_search.dart';
 import '../models/trace_result.dart';
 import '../services/history_service.dart';
 import '../theme.dart';
+import '../widgets/adult_badge.dart';
+import '../widgets/scene_preview.dart';
 import '../widgets/similarity_badge.dart';
 import 'more_results_screen.dart';
 
 /// Resultado principal de la búsqueda. Equivale a ResponseView.js.
 ///
 /// Desde acá se guarda la búsqueda en el historial: es el momento en que ya se
-/// vio si el match sirvió o no.
+/// vio si el match sirvió o no. Con el autoguardado activado la entrada ya
+/// viene creada y el marcador sirve para quitarla.
 class ResponseScreen extends StatefulWidget {
   const ResponseScreen({
     super.key,
@@ -119,13 +124,10 @@ class _ResponseScreenState extends State<ResponseScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Las dos imágenes juntas: la que buscaste y el fotograma que
+                  // Las dos imágenes juntas: la que buscaste y la escena que
                   // encontró. Comparar a ojo es la forma más rápida de saber si
                   // el resultado sirve.
-                  _Comparison(
-                    source: widget.source,
-                    matchUrl: best.imageUrl,
-                  ),
+                  _Comparison(source: widget.source, match: best),
                   const SizedBox(height: 20),
                   Card(
                     child: Padding(
@@ -133,6 +135,10 @@ class _ResponseScreenState extends State<ResponseScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          if (best.anilist != null) ...[
+                            _AnimeHeader(anime: best.anilist!),
+                            const Divider(height: 28),
+                          ],
                           SimilarityMeter(similarity: best.similarity),
                           const Divider(height: 28),
                           _CopyableName(name: best.filename),
@@ -154,8 +160,12 @@ class _ResponseScreenState extends State<ResponseScreen> {
                       ),
                     ),
                   ),
-                  if (results.length > 1) ...[
+                  if (best.anilist != null) ...[
                     const SizedBox(height: 20),
+                    _ExternalLinks(anime: best.anilist!),
+                  ],
+                  if (results.length > 1) ...[
+                    const SizedBox(height: 12),
                     OutlinedButton.icon(
                       onPressed: () => Navigator.push(
                         context,
@@ -181,12 +191,139 @@ class _ResponseScreenState extends State<ResponseScreen> {
   }
 }
 
-/// La imagen buscada y el fotograma encontrado, uno al lado del otro.
+/// El anime, con su portada y su título de verdad.
+///
+/// Antes lo único que encabezaba el resultado era el nombre del archivo del
+/// release, y había que deducir la serie leyéndolo. Estos datos los adjunta
+/// trace.moe desde AniList (ver `anilistInfo` en TraceMoeApi).
+class _AnimeHeader extends StatelessWidget {
+  const _AnimeHeader({required this.anime});
+
+  final AnilistInfo anime;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final title = anime.displayTitle ?? 'Anime sin título';
+    final secondary = anime.secondaryTitle;
+    final subtitle = anime.subtitle;
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () async {
+        await Clipboard.setData(ClipboardData(text: title));
+        if (!context.mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(content: Text('Título copiado al portapapeles')),
+          );
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (anime.coverImageUrl != null) ...[
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Image.network(
+                  anime.coverImageUrl!,
+                  width: 56,
+                  height: 80,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                ),
+              ),
+              const SizedBox(width: 14),
+            ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: theme.textTheme.titleLarge),
+                  if (secondary != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      secondary,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                  if (subtitle != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      subtitle,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                  if (anime.isAdult) ...[
+                    const SizedBox(height: 8),
+                    const AdultBadge(),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// AniList y MyAnimeList: dónde seguir leyendo sobre la serie, de dónde salió
+/// el episodio y dónde marcarla como vista.
+class _ExternalLinks extends StatelessWidget {
+  const _ExternalLinks({required this.anime});
+
+  final AnilistInfo anime;
+
+  Future<void> _open(BuildContext context, Uri url) async {
+    final abierto = await launchUrl(url, mode: LaunchMode.externalApplication);
+    if (abierto || !context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text('No se pudo abrir $url')),
+      );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mal = anime.malUrl;
+    return Row(
+      children: [
+        Expanded(
+          child: FilledButton.tonalIcon(
+            onPressed: () => _open(context, anime.anilistUrl),
+            icon: const Icon(Icons.open_in_new, size: 18),
+            label: const Text('AniList'),
+          ),
+        ),
+        if (mal != null) ...[
+          const SizedBox(width: 12),
+          Expanded(
+            child: FilledButton.tonalIcon(
+              onPressed: () => _open(context, mal),
+              icon: const Icon(Icons.open_in_new, size: 18),
+              label: const Text('MyAnimeList'),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// La imagen buscada y la escena encontrada, una sobre otra.
 class _Comparison extends StatelessWidget {
-  const _Comparison({required this.source, required this.matchUrl});
+  const _Comparison({required this.source, required this.match});
 
   final PickedImage source;
-  final String matchUrl;
+  final TraceResult match;
 
   @override
   Widget build(BuildContext context) {
@@ -194,15 +331,8 @@ class _Comparison extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _Framed(
-          label: 'Encontrado',
-          child: Image.network(
-            matchUrl,
-            fit: BoxFit.cover,
-            loadingBuilder: (context, child, progress) => progress == null
-                ? child
-                : const _ImagePlaceholder(spinner: true),
-            errorBuilder: (context, error, stack) => const _ImagePlaceholder(),
-          ),
+          label: 'Escena encontrada',
+          child: ScenePreview(result: match),
         ),
         const SizedBox(height: 10),
         _Framed(
@@ -265,22 +395,18 @@ class _Framed extends StatelessWidget {
 }
 
 class _ImagePlaceholder extends StatelessWidget {
-  const _ImagePlaceholder({this.spinner = false});
-
-  final bool spinner;
+  const _ImagePlaceholder();
 
   @override
   Widget build(BuildContext context) {
     return ColoredBox(
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
       child: Center(
-        child: spinner
-            ? const CircularProgressIndicator()
-            : Icon(
-                Icons.broken_image_outlined,
-                size: 40,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
+        child: Icon(
+          Icons.broken_image_outlined,
+          size: 40,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
       ),
     );
   }
@@ -333,6 +459,10 @@ class _InfoRow extends StatelessWidget {
 
 /// Tocar el nombre lo copia al portapapeles, igual que en ResponseView.js
 /// (que lo hacía sin ninguna señal visible de que había copiado).
+///
+/// Sigue estando aunque ahora haya título: el nombre del release dice el grupo
+/// que subtituló y la calidad, que es justo lo que hace falta para ir a buscar
+/// ese episodio en concreto.
 class _CopyableName extends StatelessWidget {
   const _CopyableName({required this.name});
   final String name;

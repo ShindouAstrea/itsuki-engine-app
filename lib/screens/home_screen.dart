@@ -1,11 +1,18 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
 import '../models/picked_image.dart';
 import '../models/saved_search.dart';
 import '../models/trace_result.dart';
+import '../preferences_controller.dart';
 import '../services/history_service.dart';
 import '../services/image_prep_service.dart';
+import '../services/settings_service.dart';
 import '../services/trace_moe_api.dart';
 import '../theme.dart';
 import '../utils/date_label.dart';
@@ -32,11 +39,119 @@ class _HomeScreenState extends State<HomeScreen> {
   PickedImage? _picked;
   bool _busy = false;
 
+  /// Cuántas búsquedas quedan hoy. Null mientras no se sepa (sin red, o antes
+  /// de la primera consulta).
+  TraceMoeQuota? _quota;
+
+  StreamSubscription<List<SharedMediaFile>>? _shared;
+
+  /// Recibir imágenes compartidas es cosa de Android y iOS: en el navegador y
+  /// en el escritorio no hay hoja de "compartir con…" que hable con la app.
+  static bool get _sharingSupported =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
+  bool _quotaAsked = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _listenForSharedImages();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Acá y no en initState: la cuota necesita la clave de API, que sale de
+    // PreferencesScope, y un InheritedWidget no se puede consultar hasta que
+    // initState terminó.
+    if (_quotaAsked) return;
+    _quotaAsked = true;
+    _refreshQuota();
+  }
+
+  @override
+  void dispose() {
+    _shared?.cancel();
+    super.dispose();
+  }
+
+  /// Deja la app lista para recibir una imagen desde la hoja de compartir de
+  /// otra app.
+  ///
+  /// Es el camino real por el que se llega a buscar un fotograma: la captura la
+  /// viste en Twitter, en Discord o en el chat, y hasta ahora había que
+  /// guardarla en la galería, entrar a Itsuki y volver a elegirla.
+  ///
+  /// Son dos fuentes porque el sistema entrega la imagen de dos maneras: si la
+  /// app estaba cerrada, viene en el intent que la abrió ([getInitialMedia]);
+  /// si ya estaba abierta, llega por el stream.
+  void _listenForSharedImages() {
+    if (!_sharingSupported) return;
+
+    _shared = ReceiveSharingIntent.instance.getMediaStream().listen(
+      _useSharedFiles,
+      // Un intent que no se entiende no es motivo para tirar la pantalla.
+      onError: (Object _) {},
+    );
+
+    ReceiveSharingIntent.instance
+        .getInitialMedia()
+        .then(_useSharedFiles)
+        // En las plataformas sin el plugin (y en las pruebas) esto lanza
+        // MissingPluginException; no hay imagen compartida y no pasa nada.
+        .catchError((Object _) {});
+  }
+
+  Future<void> _useSharedFiles(List<SharedMediaFile> files) async {
+    if (_busy) return;
+
+    // De un envío múltiple se toma la primera imagen: la búsqueda es de a un
+    // fotograma, y elegir por el usuario es mejor que no hacer nada.
+    final shared = files.cast<SharedMediaFile?>().firstWhere(
+          (f) => f?.type == SharedMediaType.image,
+          orElse: () => null,
+        );
+    if (shared == null) return;
+
+    try {
+      final file = File(shared.path);
+      final image = PickedImage(
+        bytes: await file.readAsBytes(),
+        name: shared.path.split(RegExp(r'[/\\]')).last,
+      );
+      if (!mounted) return;
+      setState(() => _picked = image);
+      // Consumido: sin esto la misma imagen vuelve a aparecer cada vez que la
+      // app pasa a primer plano.
+      await ReceiveSharingIntent.instance.reset();
+    } on Exception catch (error) {
+      // El archivo temporal que dejó la otra app puede no estar, o el plugin
+      // puede no responder: se avisa y la pantalla queda como estaba.
+      _showError('No se pudo leer la imagen compartida: $error');
+    }
+  }
+
+  /// La cuota que informa trace.moe, sin gastar una búsqueda.
+  Future<void> _refreshQuota() async {
+    _api.apiKey = PreferencesScope.of(context).value.apiKey;
+    final quota = await _api.fetchQuota();
+    if (mounted) setState(() => _quota = quota);
+  }
+
+  /// De dónde sale la imagen. La galería es lo de siempre; la cámara sirve para
+  /// la tele o el monitor de al lado, que es donde suele estar la escena que uno
+  /// quiere identificar.
   Future<void> _pickImage() async {
     if (_busy) return;
+
+    final source = await _askSource();
+    if (source == null) return;
+
     try {
       final picked = await _picker.pickImage(
-        source: ImageSource.gallery,
+        source: source,
         // Reescalado nativo al elegir: una foto de teléfono son varios miles
         // de píxeles y trace.moe recomienda 640x360 ("higher resolution
         // doesn't yield better search results"). No se baja directo a 640
@@ -57,8 +172,42 @@ class _HomeScreenState extends State<HomeScreen> {
       // queda a un toque, en el botón sobre la imagen.
       setState(() => _picked = image);
     } on Exception catch (error) {
-      _showError('No se pudo abrir la galería: $error');
+      _showError('No se pudo abrir la imagen: $error');
     }
+  }
+
+  /// Con una sola fuente disponible no se pregunta nada.
+  ///
+  /// En web `ImageSource.camera` abre igual el selector de archivos, así que
+  /// ofrecer las dos opciones sería mentir sobre lo que va a pasar.
+  Future<ImageSource?> _askSource() async {
+    if (kIsWeb) return ImageSource.gallery;
+
+    return showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Elegir de la galería'),
+              subtitle: const Text('Una captura que ya tengas guardada.'),
+              onTap: () => Navigator.pop(context, ImageSource.gallery),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Tomar una foto'),
+              subtitle: const Text(
+                'Para lo que estés viendo en otra pantalla. Recorta después '
+                'para dejar sólo la escena.',
+              ),
+              onTap: () => Navigator.pop(context, ImageSource.camera),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   /// Abre el recortador sobre la imagen ya elegida.
@@ -77,6 +226,11 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _search() async {
     final image = _picked;
     if (image == null || _busy) return;
+
+    // Las preferencias se leen antes del primer await: después de uno, el
+    // context puede haber quedado desmontado.
+    final prefs = PreferencesScope.of(context).value;
+    _api.apiKey = prefs.apiKey;
 
     setState(() => _busy = true);
     try {
@@ -111,18 +265,52 @@ class _HomeScreenState extends State<HomeScreen> {
         setState(() => _busy = true);
       }
 
-      final results = await _api.search(image);
+      final response = await _api.search(image, hideAdult: prefs.hideAdult);
       if (!mounted) return;
+      setState(() => _quota = response.quota);
+
+      final saved = await _autoSave(
+        preferences: prefs,
+        image: image,
+        hash: hash,
+        results: response.results,
+      );
+      if (!mounted) return;
+
       // La versión Expo dejaba un botón "Ver Resultados" que a veces había que
       // tocar dos veces porque el fetch aún no había resuelto. Aquí se navega
       // cuando el resultado ya está en mano, así que ese paso sobra.
-      await _openResult(results: results, image: image, hash: hash);
+      await _openResult(
+        results: response.results,
+        image: image,
+        hash: hash,
+        saved: saved,
+      );
     } on TraceMoeException catch (error) {
       _showError(error.message);
     } on Exception catch (error) {
       _showError('Algo falló durante la búsqueda: $error');
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Guarda la búsqueda recién hecha, si el ajuste está puesto.
+  ///
+  /// Que falle no cancela nada: el resultado ya está y se muestra igual, sólo
+  /// que sin marcador. Es lo que hay que hacer si el teléfono se quedó sin
+  /// espacio justo ahora.
+  Future<SavedSearch?> _autoSave({
+    required AppPreferences preferences,
+    required PickedImage image,
+    required String hash,
+    required List<TraceResult> results,
+  }) async {
+    if (!preferences.autoSave || !HistoryService.isAvailable) return null;
+    try {
+      return await _history.save(image: image, hash: hash, results: results);
+    } on FileSystemException {
+      return null;
     }
   }
 
@@ -157,7 +345,7 @@ class _HomeScreenState extends State<HomeScreen> {
             Text(formatSearchDate(context, previous.searchedAt)),
             const SizedBox(height: 12),
             Text(
-              previous.best.filename,
+              previous.title,
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 4),
@@ -234,12 +422,17 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(height: 28),
                   if (_busy)
                     const LoadingIndicator(message: 'Buscando en trace.moe…')
-                  else
+                  else ...[
                     ElevatedButton.icon(
                       onPressed: hasImage ? _search : null,
                       icon: const Icon(Icons.search),
                       label: const Text('Realizar búsqueda'),
                     ),
+                    if (_quota != null) ...[
+                      const SizedBox(height: 12),
+                      _QuotaLine(quota: _quota!),
+                    ],
+                  ],
                 ],
               ),
             ),
@@ -251,6 +444,48 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 enum _RepeatChoice { openSaved, searchAgain }
+
+/// Cuántas búsquedas quedan.
+///
+/// trace.moe da 100 al día por IP y el aviso llegaba sólo cuando ya se habían
+/// acabado, en forma de error. Dicho antes, es un dato; dicho después, es un
+/// problema.
+class _QuotaLine extends StatelessWidget {
+  const _QuotaLine({required this.quota});
+
+  final TraceMoeQuota quota;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = quota.isLow
+        ? theme.colorScheme.error
+        : theme.colorScheme.onSurfaceVariant;
+
+    final texto = quota.isExhausted
+        ? 'Se acabaron las búsquedas de hoy. Se liberan solas con las horas.'
+        : 'Te quedan ${quota.remaining} de ${quota.limit} búsquedas de hoy.';
+
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Icon(
+          quota.isLow ? Icons.error_outline : Icons.bolt_outlined,
+          size: 16,
+          color: color,
+        ),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            texto,
+            style: theme.textTheme.bodySmall?.copyWith(color: color),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      ],
+    );
+  }
+}
 
 /// El cuadro que abre la galería (TouchableHighlight del original).
 ///
@@ -354,9 +589,10 @@ class _EmptySlot extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            'Desde tu galería',
+            'De la galería, de la cámara, o compartida desde otra app',
             style: theme.textTheme.bodySmall
                 ?.copyWith(color: scheme.onSurfaceVariant),
+            textAlign: TextAlign.center,
           ),
         ],
       ),

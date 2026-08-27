@@ -12,6 +12,13 @@ como referencia; este proyecto es independiente.
 | Modo claro / oscuro / automático, elegible en Configuración y guardado en el dispositivo | Hecho |
 | Selección de imagen y búsqueda en trace.moe | Hecho |
 | Historial local de búsquedas y pantalla de Configuración | Hecho |
+| Título, portada y enlaces del anime (AniList vía `anilistInfo`) | Hecho |
+| Reproducción del clip de la escena encontrada | Hecho |
+| Recibir imágenes compartidas desde otras apps (Android) | Hecho — falta probarlo en un teléfono |
+| Recibir imágenes compartidas (iOS) | Pendiente — necesita una Share Extension en Xcode |
+| Cámara como origen, además de la galería | Hecho |
+| Guardado automático y buscador en el historial | Hecho |
+| Cuota de trace.moe visible y clave de API opcional | Hecho |
 | Ícono de launcher (legacy + adaptativo) y splash nativo | Hecho |
 | `applicationId` idéntico al publicado | Hecho |
 | Config de firma leyendo `android/key.properties` | Hecho |
@@ -387,6 +394,8 @@ CI, Codemagic o GitHub Actions cubren el mismo rol.
 | `allowsEditing` + `aspect` | `image_cropper` |
 | `firebase` (SDK web) | *(eliminado — ver más abajo)* |
 | — | `path_provider` + `crypto` (historial local) |
+| — | `video_player` (el clip de la escena encontrada) |
+| — | `receive_sharing_intent` (recibir imágenes de otras apps) |
 | `nanoid` | `uuid` |
 | `fetch` | `http` |
 | `expo-clipboard` | `Clipboard` de `flutter/services.dart` |
@@ -490,9 +499,13 @@ Ahora las dos pantallas hacen algo, y no hay backend detrás: todo vive en
 `<datos de la app>/historial/` — un `index.json` con los resultados y una copia
 de cada imagen buscada. Nada sale del teléfono.
 
-- **Guardar es opt-in.** El marcador en la barra de la pantalla de Resultado
-  guarda o quita. Se decide después de ver el match, que es cuando de verdad se
-  sabe si vale la pena.
+- **Guardar es automático** (se apaga en Configuración). Antes era opt-in: había
+  que acordarse de tocar el marcador. El problema es que el historial es lo que
+  permite reconocer una imagen ya buscada y devolver el resultado sin consultar,
+  y eso sólo funciona si la búsqueda quedó guardada — dejarlo librado a la
+  memoria del usuario significaba desperdiciar cuota (100 búsquedas diarias) en
+  imágenes que la app ya había resuelto. El marcador sigue estando y ahora sirve
+  para *quitar* del historial lo que no valía la pena.
 - **No se repite una búsqueda ya hecha.** Al buscar se calcula el SHA-256 de la
   imagen y se compara con lo guardado. Si coincide, sale un diálogo con el
   resultado anterior y su fecha: *Ver guardado* (gratis e instantáneo) o
@@ -500,12 +513,134 @@ de cada imagen buscada. Nada sale del teléfono.
   recomprimida o recortada es otra imagen y se busca igual.
 - **Configuración** muestra cuántas búsquedas hay, cuánto ocupan y permite
   borrar todo. El borrado uno por uno está en el Historial.
+- **Se busca dentro del historial.** A partir de cinco entradas aparece un campo
+  de texto que filtra por título del anime, por sus títulos alternativos (así
+  "gochiusa" encuentra *Gochuumon wa Usagi desu ka??*) y por nombre de archivo.
+  Ignora tildes y puntuación, así que "rezero" encuentra *Re:ZERO*. Mira todas
+  las coincidencias de cada búsqueda, no sólo la principal: si la buena era la
+  tercera de la lista, buscarla por su nombre encuentra igual la entrada.
 
 Detalle no obvio: en disco se guarda **el nombre** del archivo de imagen, no su
 ruta absoluta. En iOS el contenedor de la app cambia de UUID entre
 instalaciones, así que una ruta absoluta persistida deja el historial sin
 imágenes; la ruta se rearma al leer. Hay tests de eso en
 [test/saved_search_test.dart](test/saved_search_test.dart).
+
+## Identificar la serie, no el archivo
+
+Hasta acá el resultado se encabezaba con `filename`, que es el nombre del
+archivo del release —`[SubsPlease] Bocchi the Rock! - 03 (1080p) [A1B2C3].mkv`—
+y el usuario tenía que deducir el anime leyendo un nombre de torrent.
+
+La API ya sabía el resto; sólo había que pedírselo. La búsqueda ahora va a
+`/search?cutBorders&anilistInfo`, y cada coincidencia trae un objeto `anilist`
+con el id, los títulos (romaji, inglés, japonés), los títulos alternativos, la
+portada, el formato, el año, la cantidad de episodios y la marca `isAdult`.
+
+- **El título principal es el romaji** y el inglés queda debajo. Es el nombre
+  con el que la serie circula en foros, en los sitios de seguimiento y en los
+  propios nombres de archivo, así que es el que sirve para seguir buscando por
+  fuera de la app. Tocarlo lo copia.
+- **Botones a AniList y a MyAnimeList.** El segundo sólo si el título está allá
+  (`idMal`); hay series que no.
+- **El nombre del archivo sigue estando**, más abajo: dice el grupo que
+  subtituló y la calidad, que es justo lo que hace falta para ir a buscar ese
+  episodio en concreto.
+- **Filtro de contenido para adultos** en Configuración, apagado de fábrica.
+  Cuando está puesto, las coincidencias con `isAdult` se descartan antes de
+  llegar a la pantalla. Si *todas* lo eran, el mensaje lo dice — decir "no se
+  encontró nada" mandaría a buscar de nuevo, y a gastar otra búsqueda, por algo
+  que decidió la propia app.
+- **Las entradas viejas del historial no se rompen**: `anilist` es opcional y,
+  cuando falta, el título vuelve a ser el nombre del archivo.
+
+La documentación de trace.moe sugiere evitar `cutBorders` y `anilistInfo` para
+no ocupar al servidor de más, pero eso apunta a bots que disparan búsquedas en
+paralelo y chocan con el límite de concurrencia. Acá hay una persona buscando de
+a una imagen.
+
+### El clip de la escena
+
+Cada coincidencia venía con un campo `video` que la app guardaba en el historial
+y no usaba nunca. Es un clip de unos segundos del momento exacto del match, y
+verlo es lo que termina de confirmar el resultado: un cuadro suelto se parece a
+muchas escenas, el movimiento y el audio no.
+
+`video_player` trae ExoPlayer, que agrega al manifest dos permisos normales
+(`ACCESS_NETWORK_STATE` y `WAKE_LOCK`) y uno interno de androidx con nivel
+`signature`. Ninguno pide confirmación al usuario ni hay que declararlo en Play,
+pero conviene saber que están: hasta ahora la app sólo pedía `INTERNET`.
+
+El clip arranca solo, en bucle y sin sonido, como un GIF; el botón del altavoz
+lo enciende. Debajo queda siempre la miniatura, que es lo que se ve mientras carga
+y lo que queda si el clip no llega: las URLs de trace.moe llevan un token y
+caducan, así que una búsqueda vieja del historial ya no tiene video. Lo mismo
+pasa en las plataformas sin `video_player` (Windows y Linux, donde corren las
+pruebas). En los tres casos la pantalla queda como estaba antes de que existiera
+el video, que es exactamente lo que tiene que pasar.
+
+### De dónde sale la imagen
+
+El camino real por el que se llega a buscar un fotograma es verlo en otra app.
+Antes había que guardarlo en la galería, entrar a Itsuki y volver a elegirlo.
+
+- **Compartir desde otra app.** Con los `intent-filter` de `SEND` y
+  `SEND_MULTIPLE` para `image/*`, Itsuki aparece en la hoja de compartir del
+  sistema y la imagen llega directo al selector.  De un envío de varias se toma
+  la primera. No hace falta permiso de almacenamiento: el sistema entrega la
+  imagen con un permiso temporal sobre su `content://` y el plugin la copia a la
+  caché de la app.
+- **`compileSdk` subió a 37.** `receive_sharing_intent` se compila contra la API
+  37 y exige lo mismo de quien dependa de él, así que sin esto el build falla
+  con *"requires libraries and applications that depend on it to compile against
+  version 37 or later"*. **`targetSdk` se queda en 36**, que es lo que pide Play
+  y lo que fija el comportamiento en tiempo de ejecución; compilar contra una
+  API más nueva que el target es la combinación normal. El AGP 9.1 avisa que su
+  máximo recomendado es 36: el aviso se silencia con
+  `android.suppressUnsupportedCompileSdk=37` en `android/gradle.properties`.
+- **`launchMode` pasó de `singleTop` a `singleTask`**, que es lo que pide
+  `receive_sharing_intent` para que compartir con la app ya abierta reuse la
+  instancia en vez de apilar una segunda. Es el único cambio de este lote que no
+  se puede verificar sin un teléfono: conviene mirar, en las pruebas internas,
+  que compartir dos imágenes seguidas no deje dos Itsuki en la lista de apps
+  recientes.
+- **Cámara.** Tocar el cuadro ahora pregunta galería o cámara. La cámara sirve
+  para la tele o el monitor de al lado; después se recorta para dejar sólo la
+  escena. No se declara el permiso `CAMERA`: `image_picker` lanza la cámara del
+  sistema por intent y, si el permiso estuviera declarado, Android lo exigiría
+  en tiempo de ejecución sin necesidad.
+
+En iOS falta la mitad nativa: recibir imágenes compartidas necesita una *Share
+Extension* creada desde Xcode, que no se puede escribir desde acá. El código
+Dart ya la contempla; en cuanto exista el target, funciona sin tocar nada más.
+
+## Cuota de trace.moe
+
+Sí hay límite, y está documentado en
+[soruly.github.io/trace.moe-api/#/limits](https://soruly.github.io/trace.moe-api/#/limits):
+**100 búsquedas diarias por dirección IP** para quien no patrocina, contadas en
+una ventana móvil de 24 horas. Aparte hay un límite de 100 peticiones por minuto
+y una concurrencia de 1. Las búsquedas que fallan no gastan cuota.
+
+Antes eso sólo se notaba al agotarlo, cuando la búsqueda fallaba con un 402.
+Ahora:
+
+- **Inicio muestra cuántas quedan**, en gris, y en rojo cuando quedan diez o
+  menos. El dato sale de `/me`, que no consume cuota, y se actualiza con lo que
+  informa cada búsqueda (la respuesta trae `quota` y `quotaUsed`).
+- **Configuración tiene la misma cuota con un botón de refrescar**, y explica
+  que se va liberando sola.
+- **Los errores dicen qué pasó**: 402 es la cuota diaria, 403 es la clave
+  rechazada, 429 es haber ido demasiado rápido y 503 es el servidor saturado
+  (este último antes caía en el "respondió con un error (503)" genérico).
+- **Clave de API opcional**, en Configuración. Es para quien patrocina
+  trace.moe. Vacía es lo normal y lo que la propia documentación recomienda para
+  una app distribuida: *"If your program is a distributed app like a mobile app,
+  send the API request directly from your clients without using an API Key"* —
+  así cada usuario gasta la cuota de su propia IP en vez de que todos compartan
+  la de una sola clave. Va en la cabecera `x-trace-key`; el `?key=` que también
+  aparece por ahí la API lo ignora en silencio, y al guardarla se comprueba
+  contra `/me` para no descubrir una clave mal pegada recién al buscar.
 
 ## Diferencias deliberadas respecto al original
 
@@ -541,6 +676,14 @@ imágenes; la ruta se rearma al leer. Hay tests de eso en
   ([firebaseConfig.tsx](../itsuki-engine/src/database/firebaseConfig.tsx));
   para Firebase web eso no es un secreto en sí, pero si las reglas están
   abiertas, cualquiera puede escribir en el bucket.
+- **Compartir a la app está sin probar en un dispositivo.** Los `intent-filter`
+  y el cambio de `launchMode` a `singleTask` están puestos y el APK compila, pero
+  que Itsuki aparezca en la hoja de compartir y que no se apilen dos instancias
+  sólo se ve en un teléfono. Es lo primero que conviene mirar en las pruebas
+  internas.
+- **iOS no recibe imágenes compartidas.** Falta la *Share Extension*, que se
+  crea desde Xcode (target nuevo + app group) y no se puede escribir desde el
+  proyecto Flutter. El lado Dart ya está.
 - **El historial no se sincroniza ni se respalda.** Vive sólo en el teléfono:
   si se desinstala la app, se va. Es una decisión, no un olvido — no hay
   backend y agregarlo traería de vuelta lo que se acaba de sacar.

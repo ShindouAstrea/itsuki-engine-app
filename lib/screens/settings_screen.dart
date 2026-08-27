@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
 
+import '../preferences_controller.dart';
 import '../services/history_service.dart';
+import '../services/trace_moe_api.dart';
 import '../theme_controller.dart';
 import '../widgets/app_drawer.dart';
 
 /// Configuración. Reemplaza al SettingsView.js del original, que sólo mostraba
 /// un Alert de "Función no disponible".
 ///
-/// Hoy se configuran dos cosas: el modo de color y el historial local.
+/// Hoy se configuran cuatro cosas: el modo de color, cómo se busca (guardado
+/// automático y filtro de contenido para adultos), la cuenta de trace.moe y el
+/// historial local.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
 
@@ -77,6 +81,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 const _SectionTitle('Apariencia'),
                 const _ThemeModeCard(),
+                const SizedBox(height: 8),
+                const _SectionTitle('Búsqueda'),
+                const _SearchCard(),
+                const SizedBox(height: 8),
+                const _SectionTitle('Cuenta de trace.moe'),
+                const _AccountCard(),
                 const SizedBox(height: 8),
                 const _SectionTitle('Historial'),
                 // Sólo esta parte espera al disco: la apariencia se puede
@@ -165,6 +175,252 @@ class _ThemeModeCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Los dos ajustes que cambian qué pasa al buscar.
+class _SearchCard extends StatelessWidget {
+  const _SearchCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final preferences = PreferencesScope.of(context);
+    final value = preferences.value;
+
+    return Card(
+      child: Column(
+        children: [
+          SwitchListTile(
+            value: value.autoSave,
+            onChanged: HistoryService.isAvailable
+                ? (on) => preferences.update(autoSave: on)
+                : null,
+            secondary: const Icon(Icons.bookmark_added_outlined),
+            title: const Text('Guardar cada búsqueda'),
+            subtitle: Text(
+              HistoryService.isAvailable
+                  ? 'Si vuelves a buscar la misma imagen, el resultado sale '
+                      'del historial y no gasta una consulta.'
+                  : 'El historial no funciona en el navegador.',
+            ),
+          ),
+          const Divider(height: 1, indent: 16, endIndent: 16),
+          SwitchListTile(
+            value: value.hideAdult,
+            onChanged: (on) => preferences.update(hideAdult: on),
+            secondary: const Icon(Icons.no_adult_content),
+            title: const Text('Ocultar contenido para adultos'),
+            subtitle: const Text(
+              'Descarta las coincidencias que AniList marca como +18.',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// La cuota y, para quien la tenga, la clave de API.
+///
+/// trace.moe da 100 búsquedas diarias por dirección IP a quien no paga. Antes
+/// eso sólo se notaba al agotarlo, cuando la búsqueda fallaba con un error que
+/// no se veía venir.
+class _AccountCard extends StatefulWidget {
+  const _AccountCard();
+
+  @override
+  State<_AccountCard> createState() => _AccountCardState();
+}
+
+class _AccountCardState extends State<_AccountCard> {
+  final _api = TraceMoeApi();
+
+  Future<TraceMoeQuota?>? _quota;
+  bool _asked = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_asked) return;
+    _asked = true;
+    _refresh();
+  }
+
+  void _refresh() {
+    _api.apiKey = PreferencesScope.of(context).value.apiKey;
+    setState(() => _quota = _api.fetchQuota());
+  }
+
+  /// Pide la clave y la guarda. Se comprueba contra la API antes de dar por
+  /// buena: una clave mal pegada, si no, recién se descubre al buscar.
+  Future<void> _editKey() async {
+    final preferences = PreferencesScope.of(context);
+    final key = await showDialog<String>(
+      context: context,
+      builder: (context) => _ApiKeyDialog(initial: preferences.value.apiKey),
+    );
+    if (key == null) return; // canceló
+
+    await preferences.update(apiKey: key);
+    if (!mounted) return;
+    _refresh();
+
+    final quota = await _quota;
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            key.isEmpty
+                ? 'Clave borrada: se busca como anónimo.'
+                : quota == null
+                    ? 'La clave quedó guardada, pero trace.moe no la aceptó o '
+                        'no hay conexión.'
+                    : 'Clave verificada: ${quota.limit} búsquedas al día.',
+          ),
+        ),
+      );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final preferences = PreferencesScope.of(context).value;
+    final conClave = preferences.apiKey.isNotEmpty;
+
+    return Card(
+      child: Column(
+        children: [
+          FutureBuilder<TraceMoeQuota?>(
+            future: _quota,
+            builder: (context, snapshot) => _QuotaTile(
+              quota: snapshot.data,
+              cargando: snapshot.connectionState != ConnectionState.done,
+              onRefresh: _refresh,
+            ),
+          ),
+          const Divider(height: 1, indent: 16, endIndent: 16),
+          ListTile(
+            leading: const Icon(Icons.key_outlined),
+            title: const Text('Clave de API'),
+            subtitle: Text(
+              conClave
+                  ? 'Guardada. Se envía en cada búsqueda.'
+                  : 'Sin clave: se busca como anónimo, que es lo normal. Sólo '
+                      'hace falta si patrocinas trace.moe y quieres tu cuota.',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _editKey,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QuotaTile extends StatelessWidget {
+  const _QuotaTile({
+    required this.quota,
+    required this.cargando,
+    required this.onRefresh,
+  });
+
+  final TraceMoeQuota? quota;
+  final bool cargando;
+  final VoidCallback onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final q = quota;
+
+    return ListTile(
+      leading: const Icon(Icons.bolt_outlined),
+      title: Text(
+        cargando
+            ? 'Consultando la cuota…'
+            : q == null
+                ? 'No se pudo consultar la cuota'
+                : '${q.remaining} de ${q.limit} búsquedas disponibles',
+      ),
+      subtitle: Text(
+        q == null
+            ? 'Hace falta conexión. El límite gratuito es de 100 búsquedas '
+                'diarias por dirección IP.'
+            : 'Se cuentan las últimas 24 horas, así que se van liberando '
+                'solas. Las búsquedas que fallan no gastan cuota.',
+      ),
+      isThreeLine: q != null,
+      titleTextStyle: theme.textTheme.bodyLarge,
+      trailing: cargando
+          ? const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : IconButton(
+              icon: const Icon(Icons.refresh),
+              tooltip: 'Actualizar',
+              onPressed: onRefresh,
+            ),
+    );
+  }
+}
+
+class _ApiKeyDialog extends StatefulWidget {
+  const _ApiKeyDialog({required this.initial});
+
+  final String initial;
+
+  @override
+  State<_ApiKeyDialog> createState() => _ApiKeyDialogState();
+}
+
+class _ApiKeyDialogState extends State<_ApiKeyDialog> {
+  late final _field = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _field.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Clave de API'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Sólo si patrocinas trace.moe. Déjala vacía para buscar como '
+            'anónimo, con las 100 búsquedas diarias que da tu conexión.',
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _field,
+            autofocus: true,
+            autocorrect: false,
+            enableSuggestions: false,
+            decoration: const InputDecoration(
+              labelText: 'Clave',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancelar'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, _field.text.trim()),
+          child: const Text('Guardar'),
+        ),
+      ],
     );
   }
 }

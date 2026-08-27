@@ -152,6 +152,87 @@ void main() {
     expect(await history.sizeInBytes(), 0);
   });
 
+  test('guardar la misma imagen dos veces no la duplica', () async {
+    // Con el guardado automático, repetir una búsqueda pasa por acá cada vez.
+    final hash = HistoryService.hashOf(sample.bytes);
+    final primera = await history.save(
+      image: sample,
+      hash: hash,
+      results: results,
+    );
+    final segunda = await history.save(
+      image: _image(sample.bytes, 'otro-nombre.jpg'),
+      hash: hash,
+      results: results,
+    );
+
+    expect(segunda.id, primera.id);
+    expect(await history.all(), hasLength(1));
+  });
+
+  test('volver a buscar una imagen guardada actualiza su resultado', () async {
+    // Es lo que pasa al elegir "Buscar de nuevo" sobre una imagen que ya
+    // estaba en el historial: lo que vale es lo que acaba de responder la API.
+    final hash = HistoryService.hashOf(sample.bytes);
+    final primera = await history.save(
+      image: sample,
+      hash: hash,
+      results: results,
+      searchedAt: DateTime(2026, 1, 1),
+    );
+
+    await history.save(
+      image: sample,
+      hash: hash,
+      results: const [
+        TraceResult(
+          filename: 'Otro_match_mejor.mkv',
+          imageUrl: '',
+          videoUrl: '',
+          similarity: 0.99,
+        ),
+      ],
+      searchedAt: DateTime(2026, 8, 26),
+    );
+
+    final all = await history.all();
+    expect(all, hasLength(1));
+    expect(all.single.id, primera.id);
+    expect(all.single.best.filename, 'Otro_match_mejor.mkv');
+    expect(all.single.searchedAt, DateTime(2026, 8, 26));
+    // Y la copia de la imagen sigue siendo la misma, sin reescribirse.
+    expect(all.single.imagePath, primera.imagePath);
+    expect(await all.single.imageFile.exists(), isTrue);
+  });
+
+  test('el buscador filtra por título y por nombre de archivo', () async {
+    final otra = _image([7, 7, 7], 'otra.jpg');
+    await history.save(
+      image: sample,
+      hash: HistoryService.hashOf(sample.bytes),
+      results: results, // Bocchi_the_Rock_-_03.mkv
+    );
+    await history.save(
+      image: otra,
+      hash: HistoryService.hashOf(otra.bytes),
+      results: const [
+        TraceResult(
+          filename: 'Kaguya-sama_-_05.mkv',
+          imageUrl: '',
+          videoUrl: '',
+          similarity: 0.88,
+        ),
+      ],
+    );
+
+    expect(await history.search('bocchi'), hasLength(1));
+    expect((await history.search('kaguya')).single.title,
+        'Kaguya-sama_-_05.mkv');
+    expect(await history.search('naruto'), isEmpty);
+    // Sin nada escrito, el historial completo.
+    expect(await history.search('  '), hasLength(2));
+  });
+
   test('un índice corrupto no rompe la pantalla', () async {
     await history.save(
       image: sample,

@@ -22,9 +22,18 @@ plugins {
 // que Play acepta sin que el build lo avise.
 val playRequiredSdk = 36
 
+// receive_sharing_intent se compila contra la API 37 y exige lo mismo de quien
+// dependa de el, asi que el build falla con "requires libraries and
+// applications that depend on it to compile against version 37 or later".
+//
+// compileSdk no es targetSdk: subirlo solo dice contra que APIs se compila. El
+// comportamiento en tiempo de ejecucion lo sigue fijando targetSdk, que se
+// queda en 36 porque es lo que pide Play. Es la combinacion normal.
+val pluginRequiredSdk = 37
+
 android {
     namespace = "com.shindou_astrea.itsukiengine"
-    compileSdk = maxOf(flutter.compileSdkVersion, playRequiredSdk)
+    compileSdk = maxOf(flutter.compileSdkVersion, playRequiredSdk, pluginRequiredSdk)
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

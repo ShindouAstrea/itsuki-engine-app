@@ -20,12 +20,25 @@ class HistoryScreen extends StatefulWidget {
 
 class _HistoryScreenState extends State<HistoryScreen> {
   final _history = HistoryService();
+  final _queryField = TextEditingController();
+
   late Future<List<SavedSearch>> _entries;
+
+  /// Lo escrito en el buscador. El filtrado se hace en memoria sobre la lista
+  /// ya leída: el historial entra entero en un `index.json`, así que volver a
+  /// tocar el disco con cada letra no tendría sentido.
+  String _query = '';
 
   @override
   void initState() {
     super.initState();
     _entries = _history.all();
+  }
+
+  @override
+  void dispose() {
+    _queryField.dispose();
+    super.dispose();
   }
 
   void _reload() => setState(() => _entries = _history.all());
@@ -60,7 +73,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       builder: (context) => AlertDialog(
         title: const Text('¿Borrar esta búsqueda?'),
         content: Text(
-          'Se borra "${entry.best.filename}" y la imagen que guardaste con ella.',
+          'Se borra "${entry.title}" y la imagen que guardaste con ella.',
         ),
         actions: [
           TextButton(
@@ -96,56 +109,129 @@ class _HistoryScreenState extends State<HistoryScreen> {
             final entries = snapshot.data ?? const <SavedSearch>[];
             if (entries.isEmpty) return const _EmptyHistory();
 
+            final visibles =
+                entries.where((entry) => entry.matches(_query)).toList();
+
             return Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 520),
-                child: ListView.separated(
-                  padding: const EdgeInsets.all(20),
-                  itemCount: entries.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  itemBuilder: (context, index) {
-                    final entry = entries[index];
-                    return Card(
-                      clipBehavior: Clip.antiAlias,
-                      child: ListTile(
-                        contentPadding:
-                            const EdgeInsets.fromLTRB(12, 8, 4, 8),
-                        leading: _Thumbnail(entry: entry),
-                        title: Text(
-                          entry.best.filename,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: Row(
-                            children: [
-                              SimilarityChip(
-                                  similarity: entry.best.similarity),
-                              const SizedBox(width: 8),
-                              Flexible(
-                                child: Text(
-                                  formatSearchDate(context, entry.searchedAt),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.delete_outline),
-                          tooltip: 'Borrar',
-                          onPressed: () => _delete(entry),
-                        ),
-                        onTap: () => _open(entry),
+                child: Column(
+                  children: [
+                    // El buscador aparece recién cuando hay lo bastante para
+                    // que buscar signifique algo: con tres entradas, mirarlas
+                    // es más rápido que escribir.
+                    if (entries.length >= 5)
+                      _SearchField(
+                        controller: _queryField,
+                        onChanged: (value) => setState(() => _query = value),
                       ),
-                    );
-                  },
+                    Expanded(
+                      child: visibles.isEmpty
+                          ? _NoMatches(query: _query)
+                          : ListView.separated(
+                              padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+                              itemCount: visibles.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(height: 10),
+                              itemBuilder: (context, index) => _HistoryTile(
+                                entry: visibles[index],
+                                onOpen: () => _open(visibles[index]),
+                                onDelete: () => _delete(visibles[index]),
+                              ),
+                            ),
+                    ),
+                  ],
                 ),
               ),
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+/// Busca por título del anime, por sus títulos alternativos y por el nombre del
+/// archivo, en la coincidencia principal y en las otras de la misma búsqueda.
+class _SearchField extends StatelessWidget {
+  const _SearchField({required this.controller, required this.onChanged});
+
+  final TextEditingController controller;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+      child: TextField(
+        controller: controller,
+        onChanged: onChanged,
+        textInputAction: TextInputAction.search,
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: 'Buscar por título',
+          prefixIcon: const Icon(Icons.search, size: 20),
+          border: const OutlineInputBorder(),
+          suffixIcon: controller.text.isEmpty
+              ? null
+              : IconButton(
+                  icon: const Icon(Icons.close, size: 20),
+                  tooltip: 'Limpiar',
+                  onPressed: () {
+                    controller.clear();
+                    onChanged('');
+                  },
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HistoryTile extends StatelessWidget {
+  const _HistoryTile({
+    required this.entry,
+    required this.onOpen,
+    required this.onDelete,
+  });
+
+  final SavedSearch entry;
+  final VoidCallback onOpen;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        contentPadding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+        leading: _Thumbnail(entry: entry),
+        title: Text(
+          entry.title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Row(
+            children: [
+              SimilarityChip(similarity: entry.best.similarity),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  formatSearchDate(context, entry.searchedAt),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+        trailing: IconButton(
+          icon: const Icon(Icons.delete_outline),
+          tooltip: 'Borrar',
+          onPressed: onDelete,
+        ),
+        onTap: onOpen,
       ),
     );
   }
@@ -181,6 +267,23 @@ class _Thumbnail extends StatelessWidget {
   }
 }
 
+/// Hay historial, pero nada que responda a lo que se escribió.
+class _NoMatches extends StatelessWidget {
+  const _NoMatches({required this.query});
+
+  final String query;
+
+  @override
+  Widget build(BuildContext context) {
+    return EmptyState(
+      icon: Icons.search_off,
+      title: 'Sin coincidencias',
+      message: 'Ninguna búsqueda guardada responde a "$query". Se busca por '
+          'título del anime y por nombre de archivo.',
+    );
+  }
+}
+
 class _EmptyHistory extends StatelessWidget {
   const _EmptyHistory();
 
@@ -199,10 +302,10 @@ class _EmptyHistory extends StatelessWidget {
     return EmptyState(
       icon: Icons.bookmark_border,
       title: 'No hay búsquedas guardadas',
-      message: 'Cuando encuentres un resultado que quieras conservar, toca el '
-          'marcador de la barra superior. Queda guardado aquí, en el teléfono, '
-          'y si vuelves a buscar esa misma imagen se te ofrece el resultado '
-          'guardado en vez de consultar de nuevo.',
+      message: 'Cada búsqueda queda guardada aquí, en el teléfono, y si vuelves '
+          'a buscar esa misma imagen se te ofrece el resultado guardado en vez '
+          'de gastar otra consulta. Puedes quitar una desde el marcador de la '
+          'pantalla de resultado, o apagar el guardado en Configuración.',
       action: ElevatedButton.icon(
         onPressed: () => Navigator.pushNamedAndRemoveUntil(
           context,

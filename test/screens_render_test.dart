@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:itsukiengine/models/anilist_info.dart';
 import 'package:itsukiengine/models/picked_image.dart';
 import 'package:itsukiengine/models/trace_result.dart';
 import 'package:itsukiengine/screens/home_screen.dart';
@@ -116,6 +117,104 @@ void main() {
       expect(find.text('81.2%'), findsOneWidget);
     });
   }
+
+  /// Con los datos de AniList el resultado deja de encabezarse con el nombre
+  /// del archivo del release y pasa a mostrar el título de la serie.
+  const conAnime = TraceResult(
+    filename: '[SubsPlease] Bocchi the Rock! - 03 (1080p) [A1B2C3].mkv',
+    imageUrl: 'https://trace.moe/image.jpg',
+    videoUrl: 'https://trace.moe/video.mp4',
+    similarity: 0.9431,
+    episode: '3',
+    from: 184,
+    to: 190,
+    anilist: AnilistInfo(
+      id: 130003,
+      idMal: 47917,
+      romajiTitle: 'Bocchi the Rock!',
+      englishTitle: 'BOCCHI THE ROCK!',
+      format: 'TV',
+      seasonYear: 2022,
+      episodes: 12,
+      coverImageUrl: 'https://s4.anilist.co/cover.jpg',
+    ),
+  );
+
+  for (final entry in sizes.entries) {
+    testWidgets('Resultado con datos de AniList entra en ${entry.key}',
+        (tester) async {
+      await pumpAt(
+        tester,
+        wrap(
+          ResponseScreen(
+            results: const [conAnime],
+            source: _blankImage(),
+            imageHash: 'abc',
+          ),
+        ),
+        entry.value,
+      );
+
+      expect(find.text('Bocchi the Rock!'), findsOneWidget);
+      expect(find.text('TV · 2022 · 12 episodios'), findsOneWidget);
+      // El nombre del release sigue estando, como dato secundario.
+      expect(find.text('Nombre del archivo'), findsOneWidget);
+      // Y desde acá se sale a los dos sitios donde seguir la serie.
+      expect(find.text('AniList'), findsOneWidget);
+      expect(find.text('MyAnimeList'), findsOneWidget);
+    });
+  }
+
+  testWidgets('sin idMal no se ofrece el botón de MyAnimeList', (tester) async {
+    await pumpAt(
+      tester,
+      wrap(
+        ResponseScreen(
+          results: const [
+            TraceResult(
+              filename: 'x.mkv',
+              imageUrl: '',
+              videoUrl: '',
+              similarity: 0.9,
+              anilist: AnilistInfo(id: 1, romajiTitle: 'Sólo en AniList'),
+            ),
+          ],
+          source: _blankImage(),
+          imageHash: 'abc',
+        ),
+      ),
+      const Size(360, 640),
+    );
+
+    expect(find.text('AniList'), findsOneWidget);
+    expect(find.text('MyAnimeList'), findsNothing);
+  });
+
+  testWidgets('el contenido +18 se avisa en el resultado', (tester) async {
+    await pumpAt(
+      tester,
+      wrap(
+        ResponseScreen(
+          results: const [
+            TraceResult(
+              filename: 'x.mkv',
+              imageUrl: '',
+              videoUrl: '',
+              similarity: 0.9,
+              anilist: AnilistInfo(id: 1, romajiTitle: 'Serie', isAdult: true),
+            ),
+          ],
+          source: _blankImage(),
+          imageHash: 'abc',
+        ),
+      ),
+      const Size(360, 640),
+    );
+
+    // Llega hasta acá con el filtro apagado; con el filtro puesto, la API ni
+    // devuelve el resultado (ver trace_moe_api_test).
+    expect(find.text('Contenido +18'), findsOneWidget);
+  });
 
   testWidgets('el veredicto cambia con el porcentaje', (tester) async {
     for (final (similarity, verdict) in [
