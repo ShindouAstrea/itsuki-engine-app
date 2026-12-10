@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -54,9 +55,28 @@ class _ResponseScreenState extends State<ResponseScreen> {
   void initState() {
     super.initState();
     _saved = widget.saved;
+    unawaited(_keepMedia());
   }
 
   bool get _isSaved => _saved != null;
+
+  /// Baja al historial la miniatura y el clip de la búsqueda guardada.
+  ///
+  /// Se hace desde acá porque esta pantalla es el punto por el que pasa toda
+  /// búsqueda guardada: la del autoguardado, la que se marca a mano y la que
+  /// se abre desde el historial. En la última sólo hay algo que hacer si la
+  /// entrada es anterior a que se guardaran los clips, o si la vez anterior no
+  /// se llegó a bajar; si las URLs ya caducaron, falla callado y la pantalla
+  /// queda como estaba.
+  Future<void> _keepMedia() async {
+    final entry = _saved;
+    if (entry == null || entry.missingMedia.isEmpty) return;
+
+    final updated = await _history.saveMedia(entry);
+    // Pudo haberse quitado del historial mientras se bajaba.
+    if (!mounted || updated == null || _saved?.id != updated.id) return;
+    setState(() => _saved = updated);
+  }
 
   Future<void> _toggleSaved() async {
     if (_saving) return;
@@ -80,6 +100,7 @@ class _ResponseScreenState extends State<ResponseScreen> {
         if (!mounted) return;
         setState(() => _saved = entry);
         _notify('Guardado en el historial');
+        unawaited(_keepMedia());
       }
     } on FileSystemException catch (error) {
       _notify('No se pudo guardar: ${error.message}');
@@ -127,7 +148,11 @@ class _ResponseScreenState extends State<ResponseScreen> {
                   // Las dos imágenes juntas: la que buscaste y la escena que
                   // encontró. Comparar a ojo es la forma más rápida de saber si
                   // el resultado sirve.
-                  _Comparison(source: widget.source, match: best),
+                  _Comparison(
+                    source: widget.source,
+                    match: best,
+                    saved: _saved,
+                  ),
                   const SizedBox(height: 20),
                   Card(
                     child: Padding(
@@ -172,6 +197,7 @@ class _ResponseScreenState extends State<ResponseScreen> {
                         MaterialPageRoute<void>(
                           builder: (_) => MoreResultsScreen(
                             results: results.skip(1).toList(),
+                            saved: _saved,
                           ),
                         ),
                       ),
@@ -320,10 +346,13 @@ class _ExternalLinks extends StatelessWidget {
 
 /// La imagen buscada y la escena encontrada, una sobre otra.
 class _Comparison extends StatelessWidget {
-  const _Comparison({required this.source, required this.match});
+  const _Comparison({required this.source, required this.match, this.saved});
 
   final PickedImage source;
   final TraceResult match;
+
+  /// De donde salen las copias guardadas de la escena, si las hay.
+  final SavedSearch? saved;
 
   @override
   Widget build(BuildContext context) {
@@ -332,7 +361,11 @@ class _Comparison extends StatelessWidget {
       children: [
         _Framed(
           label: 'Escena encontrada',
-          child: ScenePreview(result: match),
+          child: ScenePreview(
+            result: match,
+            localVideo: saved?.localVideoOf(match),
+            localImage: saved?.localImageOf(match),
+          ),
         ),
         const SizedBox(height: 10),
         _Framed(

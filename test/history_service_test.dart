@@ -1,8 +1,12 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:itsukiengine/models/picked_image.dart';
+import 'package:itsukiengine/models/saved_search.dart';
 import 'package:itsukiengine/models/trace_result.dart';
 import 'package:itsukiengine/services/history_service.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -231,6 +235,217 @@ void main() {
     expect(await history.search('naruto'), isEmpty);
     // Sin nada escrito, el historial completo.
     expect(await history.search('  '), hasLength(2));
+  });
+
+  /// Las URLs de la miniatura y del clip caducan, así que lo que se quiere
+  /// volver a ver tiene que bajarse al guardar.
+  group('copias de la escena', () {
+    const conEscena = [
+      TraceResult(
+        filename: 'Bocchi_the_Rock_-_03.mkv',
+        imageUrl: 'https://api.trace.moe/image/abc',
+        videoUrl: 'https://api.trace.moe/video/abc',
+        similarity: 0.9431,
+      ),
+      TraceResult(
+        filename: 'Otra_cosa.mkv',
+        imageUrl: 'https://api.trace.moe/image/def',
+        videoUrl: 'https://api.trace.moe/video/def',
+        similarity: 0.51,
+      ),
+    ];
+
+    final clip = Uint8List.fromList(List<int>.generate(4096, (i) => i % 251));
+    final mini = Uint8List.fromList([0xFF, 0xD8, 0xFF, 1, 2, 3]);
+
+    http.Response trace(http.Request request) {
+      if (request.url.path.startsWith('/video/')) {
+        return http.Response.bytes(clip, 200,
+            headers: {'content-type': 'video/mp4'});
+      }
+      return http.Response.bytes(mini, 200,
+          headers: {'content-type': 'image/jpeg'});
+    }
+
+    /// Lo que hay en la carpeta del historial, sin el índice.
+    List<String> files() => Directory(
+          '${root.path}${Platform.pathSeparator}historial',
+        )
+            .listSync()
+            .whereType<File>()
+            .map((f) => f.uri.pathSegments.last)
+            .where((name) => !name.startsWith('index.json'))
+            .toList();
+
+    Future<SavedSearch> guardar(HistoryService service) => service.save(
+          image: sample,
+          hash: HistoryService.hashOf(sample.bytes),
+          results: conEscena,
+        );
+
+    test('baja el clip de la principal y la miniatura de cada una', () async {
+      final pedidas = <Uri>[];
+      final service = HistoryService(
+        client: MockClient((request) async {
+          pedidas.add(request.url);
+          return trace(request);
+        }),
+      );
+
+      final saved = await guardar(service);
+      final updated = await service.saveMedia(saved);
+
+      expect(updated, isNotNull);
+      expect(await updated!.localVideoOf(updated.best)!.readAsBytes(), clip);
+      expect(await updated.localImageOf(updated.best)!.readAsBytes(), mini);
+      expect(updated.localImageOf(updated.results[1]), isNotNull);
+      // Sólo la principal muestra video: el de la otra no se baja.
+      expect(updated.localVideoOf(updated.results[1]), isNull);
+      // El clip se pide igual que se reproduce, en el tamaño grande.
+      expect(pedidas, contains(Uri.parse('${conEscena[0].videoUrl}?size=l')));
+      expect(pedidas, hasLength(3));
+
+      // Y queda anotado en el índice, para cuando se abra días después.
+      final reread = (await service.all()).single;
+      expect(await reread.localVideoOf(reread.best)!.exists(), isTrue);
+      expect(reread.missingMedia, isEmpty);
+    });
+
+    test('si las URLs ya caducaron no queda nada a medias', () async {
+      final service = HistoryService(
+        client: MockClient((_) async => http.Response(
+              'Preview link has expired',
+              410,
+              headers: {'content-type': 'text/plain'},
+            )),
+      );
+
+      final saved = await guardar(service);
+      expect(await service.saveMedia(saved), isNull);
+
+      expect((await service.all()).single.media, isEmpty);
+      // Sólo la imagen buscada.
+      expect(files(), hasLength(1));
+    });
+
+    test('una respuesta que no es imagen ni video se descarta', () async {
+      final service = HistoryService(
+        client: MockClient((_) async => http.Response(
+              '<html>error</html>',
+              200,
+              headers: {'content-type': 'text/html'},
+            )),
+      );
+
+      final saved = await guardar(service);
+      expect(await service.saveMedia(saved), isNull);
+      expect(files(), hasLength(1));
+    });
+
+    test('lo que no llegó se reintenta y lo que llegó no', () async {
+      var clipCaducado = true;
+      final pedidas = <Uri>[];
+      final service = HistoryService(
+        client: MockClient((request) async {
+          pedidas.add(request.url);
+          if (request.url.path.startsWith('/video/') && clipCaducado) {
+            return http.Response('', 503);
+          }
+          return trace(request);
+        }),
+      );
+
+      final saved = await guardar(service);
+      final primera = await service.saveMedia(saved);
+      expect(primera!.localImageOf(primera.best), isNotNull);
+      expect(primera.localVideoOf(primera.best), isNull);
+
+      clipCaducado = false;
+      pedidas.clear();
+      final segunda = await service.saveMedia(primera);
+
+      expect(pedidas, hasLength(1));
+      expect(pedidas.single.path, '/video/abc');
+      expect(segunda!.localVideoOf(segunda.best), isNotNull);
+    });
+
+    test('borrar la entrada borra también el clip y las miniaturas', () async {
+      final service = HistoryService(client: MockClient((r) async => trace(r)));
+
+      final saved = await service.saveMedia(await guardar(service));
+      expect(files(), hasLength(4)); // imagen + clip + dos miniaturas
+
+      await service.delete(saved!.id);
+      expect(files(), isEmpty);
+    });
+
+    test('si se borra mientras se baja, lo bajado no queda suelto', () async {
+      final respuesta = Completer<void>();
+      final service = HistoryService(
+        client: MockClient((request) async {
+          await respuesta.future;
+          return trace(request);
+        }),
+      );
+
+      final saved = await guardar(service);
+      final descarga = service.saveMedia(saved);
+
+      // Se quita del historial con la descarga a medio camino.
+      await service.delete(saved.id);
+      respuesta.complete();
+
+      expect(await descarga, isNull);
+      expect(await service.all(), isEmpty);
+      expect(files(), isEmpty);
+    });
+
+    test('volver a buscar descarta las copias del resultado viejo', () async {
+      final service = HistoryService(client: MockClient((r) async => trace(r)));
+
+      final saved = await service.saveMedia(await guardar(service));
+      final clipViejo = saved!.localVideoOf(saved.best)!;
+
+      // Las URLs nuevas llevan otro token: las copias de antes ya no son de
+      // este resultado.
+      final nueva = await service.save(
+        image: sample,
+        hash: HistoryService.hashOf(sample.bytes),
+        results: const [
+          TraceResult(
+            filename: 'Bocchi_the_Rock_-_03.mkv',
+            imageUrl: 'https://api.trace.moe/image/xyz',
+            videoUrl: 'https://api.trace.moe/video/xyz',
+            similarity: 0.95,
+          ),
+        ],
+      );
+
+      expect(nueva.media, isEmpty);
+      expect(await clipViejo.exists(), isFalse);
+      expect(nueva.missingMedia, hasLength(2));
+      expect(files(), hasLength(1)); // la imagen buscada sigue
+    });
+
+    test('borrar todo con una descarga en curso no deja archivos', () async {
+      final respuesta = Completer<void>();
+      final service = HistoryService(
+        client: MockClient((request) async {
+          await respuesta.future;
+          return trace(request);
+        }),
+      );
+
+      final saved = await guardar(service);
+      final descarga = service.saveMedia(saved);
+
+      await HistoryService().clear();
+      respuesta.complete();
+
+      expect(await descarga, isNull);
+      expect(await service.all(), isEmpty);
+      expect(files(), isEmpty);
+    });
   });
 
   test('un índice corrupto no rompe la pantalla', () async {

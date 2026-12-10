@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
@@ -14,10 +16,21 @@ import '../models/trace_result.dart';
 /// enciende. Si algo falla —la plataforma no reproduce video, la URL caducó,
 /// no hay red— se muestra la miniatura, que es exactamente lo que había antes
 /// de esta pantalla tener video.
+///
+/// En una búsqueda del historial el clip y la miniatura salen de las copias
+/// que se bajaron al guardarla ([localVideo] y [localImage]), que no caducan
+/// ni necesitan red. Si una copia no está, se usa la URL como antes.
 class ScenePreview extends StatefulWidget {
-  const ScenePreview({super.key, required this.result});
+  const ScenePreview({
+    super.key,
+    required this.result,
+    this.localVideo,
+    this.localImage,
+  });
 
   final TraceResult result;
+  final File? localVideo;
+  final File? localImage;
 
   @override
   State<ScenePreview> createState() => _ScenePreviewState();
@@ -33,6 +46,9 @@ class _ScenePreviewState extends State<ScenePreview> {
     _load();
   }
 
+  /// Sólo un resultado distinto recarga el clip. Que aparezca la copia local
+  /// mientras se ve (la descarga termina con la pantalla abierta) no lo
+  /// reinicia: lo que ya se está reproduciendo es el mismo clip.
   @override
   void didUpdateWidget(ScenePreview old) {
     super.didUpdateWidget(old);
@@ -44,33 +60,49 @@ class _ScenePreviewState extends State<ScenePreview> {
   }
 
   Future<void> _load() async {
+    // Primero la copia guardada; si no está o no se puede abrir, la URL.
+    final local = widget.localVideo;
+    if (local != null && await _play(VideoPlayerController.file(local))) {
+      return;
+    }
+    if (!mounted) return;
+
     final uri = widget.result.previewVideoUri;
     if (uri == null) return;
+    await _play(VideoPlayerController.networkUrl(uri));
+  }
 
-    final controller = VideoPlayerController.networkUrl(uri);
+  /// Si el clip quedó andando.
+  Future<bool> _play(VideoPlayerController controller) async {
     try {
       await controller.initialize();
-      // Los clips del historial guardado son los que más fallan: las URLs de
-      // trace.moe llevan un token y caducan, así que una búsqueda vieja ya no
-      // tiene video que reproducir. También cae acá el caso de las plataformas
-      // sin video_player, que en esta app son Windows y Linux (y las pruebas,
-      // que corren ahí mismo). En todos, la miniatura sigue estando.
+      // Sin copia guardada, los clips del historial son los que más fallan:
+      // las URLs de trace.moe caducan, así que una búsqueda vieja ya no tiene
+      // video que reproducir. También cae acá el caso de las plataformas sin
+      // video_player, que en esta app son Windows y Linux (y las pruebas, que
+      // corren ahí mismo). En todos, la miniatura sigue estando.
       if (!mounted) {
         await _dispose(controller);
-        return;
+        return false;
       }
       // Un clip sin dimensiones no se puede dibujar; queda la miniatura.
       if (!controller.value.isInitialized || controller.value.size.isEmpty) {
         await _dispose(controller);
-        return;
+        return false;
       }
       await controller.setLooping(true);
-      await controller.setVolume(0);
+      await controller.setVolume(_muted ? 0 : 1);
       await controller.play();
+      if (!mounted) {
+        await _dispose(controller);
+        return false;
+      }
       setState(() => _controller = controller);
+      return true;
     } catch (_) {
       await _dispose(controller);
       if (mounted) setState(() => _controller = null);
+      return false;
     }
   }
 
@@ -107,7 +139,7 @@ class _ScenePreviewState extends State<ScenePreview> {
       children: [
         // La miniatura queda debajo siempre: mientras el clip carga es lo que
         // se ve, y si nunca carga, se queda.
-        _Thumbnail(url: widget.result.imageUrl),
+        _Thumbnail(url: widget.result.imageUrl, local: widget.localImage),
         if (controller != null) ...[
           FittedBox(
             fit: BoxFit.cover,
@@ -132,16 +164,33 @@ class _ScenePreviewState extends State<ScenePreview> {
 }
 
 class _Thumbnail extends StatelessWidget {
-  const _Thumbnail({required this.url});
+  const _Thumbnail({required this.url, this.local});
 
   final String url;
+  final File? local;
 
   @override
   Widget build(BuildContext context) {
+    final local = this.local;
+    if (local != null) {
+      return Image.file(
+        local,
+        fit: BoxFit.cover,
+        // Si la copia aparece con la pantalla abierta, se cambia sin pasar
+        // por un cuadro vacío.
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => _network(),
+      );
+    }
+    return _network();
+  }
+
+  Widget _network() {
     if (url.isEmpty) return const _Placeholder();
     return Image.network(
       url,
       fit: BoxFit.cover,
+      gaplessPlayback: true,
       loadingBuilder: (context, child, progress) =>
           progress == null ? child : const _Placeholder(spinner: true),
       errorBuilder: (_, _, _) => const _Placeholder(),

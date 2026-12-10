@@ -42,7 +42,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (context) => AlertDialog(
         title: const Text('¿Borrar todo el historial?'),
         content: Text(
-          'Se borran las $count búsquedas guardadas y sus imágenes. '
+          'Se borran las $count búsquedas guardadas, con sus imágenes y '
+          'los clips de cada escena. '
           'No se puede deshacer.',
         ),
         actions: [

@@ -573,11 +573,38 @@ pero conviene saber que están: hasta ahora la app sólo pedía `INTERNET`.
 
 El clip arranca solo, en bucle y sin sonido, como un GIF; el botón del altavoz
 lo enciende. Debajo queda siempre la miniatura, que es lo que se ve mientras carga
-y lo que queda si el clip no llega: las URLs de trace.moe llevan un token y
-caducan, así que una búsqueda vieja del historial ya no tiene video. Lo mismo
-pasa en las plataformas sin `video_player` (Windows y Linux, donde corren las
-pruebas). En los tres casos la pantalla queda como estaba antes de que existiera
-el video, que es exactamente lo que tiene que pasar.
+y lo que queda si el clip no llega (sin red, o en las plataformas sin
+`video_player`: Windows y Linux, donde corren las pruebas).
+
+### El clip se guarda con la búsqueda
+
+Las URLs de la miniatura y del clip caducan: la API responde 410, *"Preview link
+has expired"*, y no documenta cuánto duran. Sin una copia, abrir una búsqueda
+guardada días después mostraba el título y nada más, justo cuando el clip es lo
+que recuerda por qué se guardó.
+
+Por eso, apenas una búsqueda queda guardada (autoguardado, marcador, o al abrir
+una entrada vieja a la que le falte), `HistoryService.saveMedia` baja a
+`historial/` el clip de la coincidencia principal (el mismo `size=l` con audio
+que se reproduce) y la miniatura de cada coincidencia. Corre en segundo plano y
+no demora la pantalla del resultado; si las URLs ya caducaron, falla callado y
+la pantalla sigue usando las URLs como antes.
+
+- **Dónde quedan.** En el índice, cada entrada lleva `media`: la URL tal como
+  vino en el resultado → el nombre del archivo bajado. La clave es la URL y no
+  la posición: al volver a buscar la misma imagen cambian los resultados, y una
+  copia vieja no puede quedar pegada a una coincidencia que no es la suya; las
+  que dejan de corresponder se borran.
+- **Cuánto ocupa.** Un clip dura como mucho 5 s a 640px y una miniatura es de
+  320px, así que es poco por búsqueda, pero con el autoguardado se suma en cada
+  una. Lo que ocupa se ve en Configuración y se borra con el historial.
+- **El índice pasa por una fila.** La descarga termina cuando termina, y si su
+  escritura se cruzara con un borrado, uno de los dos se perdería. Todas las
+  lecturas y escrituras de `index.json` van en orden, y lo que se baja para una
+  entrada que ya no existe se borra en vez de quedar suelto.
+- **El índice se escribe entero o no se escribe.** Primero a `index.json.tmp` y
+  después se renombra encima: si la app se cerrara a mitad de una escritura, un
+  índice cortado se descartaría con todo el historial adentro.
 
 ### De dónde sale la imagen
 

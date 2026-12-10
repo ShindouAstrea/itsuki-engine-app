@@ -73,7 +73,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
       builder: (context) => AlertDialog(
         title: const Text('¿Borrar esta búsqueda?'),
         content: Text(
-          'Se borra "${entry.title}" y la imagen que guardaste con ella.',
+          'Se borra "${entry.title}" junto con tu imagen y el clip de la '
+          'escena que se guardaron con ella.',
         ),
         actions: [
           TextButton(

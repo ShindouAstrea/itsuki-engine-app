@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../models/saved_search.dart';
 import '../models/trace_result.dart';
 import '../widgets/adult_badge.dart';
 import '../widgets/similarity_badge.dart';
@@ -8,9 +11,14 @@ import '../widgets/similarity_badge.dart';
 /// Lista con el resto de coincidencias. Equivale a MoreResponseView.js
 /// (la VirtualizedList pasa a ser un ListView.separated).
 class MoreResultsScreen extends StatelessWidget {
-  const MoreResultsScreen({super.key, required this.results});
+  const MoreResultsScreen({super.key, required this.results, this.saved});
 
   final List<TraceResult> results;
+
+  /// La búsqueda guardada de la que salen estas coincidencias. Sus miniaturas
+  /// bajadas son las que se muestran cuando las URLs de trace.moe ya
+  /// caducaron.
+  final SavedSearch? saved;
 
   @override
   Widget build(BuildContext context) {
@@ -24,8 +32,10 @@ class MoreResultsScreen extends StatelessWidget {
               padding: const EdgeInsets.all(20),
               itemCount: results.length,
               separatorBuilder: (_, _) => const SizedBox(height: 12),
-              itemBuilder: (context, index) =>
-                  _ResultCard(result: results[index]),
+              itemBuilder: (context, index) => _ResultCard(
+                result: results[index],
+                localImage: saved?.localImageOf(results[index]),
+              ),
             ),
           ),
         ),
@@ -40,9 +50,18 @@ class MoreResultsScreen extends StatelessWidget {
 /// texto plano. La miniatura ahora es lo bastante grande para reconocer la
 /// escena, que es de lo que se trata la pantalla.
 class _ResultCard extends StatelessWidget {
-  const _ResultCard({required this.result});
+  const _ResultCard({required this.result, this.localImage});
 
   final TraceResult result;
+  final File? localImage;
+
+  Widget _networkThumbnail() => Image.network(
+        result.imageUrl,
+        fit: BoxFit.cover,
+        loadingBuilder: (context, child, progress) =>
+            progress == null ? child : const _Placeholder(),
+        errorBuilder: (_, _, _) => const _Placeholder(),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -67,13 +86,15 @@ class _ResultCard extends StatelessWidget {
             SizedBox(
               width: 128,
               height: 72, // 16:9
-              child: Image.network(
-                result.imageUrl,
-                fit: BoxFit.cover,
-                loadingBuilder: (context, child, progress) =>
-                    progress == null ? child : const _Placeholder(),
-                errorBuilder: (_, _, _) => const _Placeholder(),
-              ),
+              // La copia guardada primero; si falta o no se puede leer, la
+              // URL, que sirve mientras no haya caducado.
+              child: localImage != null
+                  ? Image.file(
+                      localImage!,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => _networkThumbnail(),
+                    )
+                  : _networkThumbnail(),
             ),
             Expanded(
               child: Padding(

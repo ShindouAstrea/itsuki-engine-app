@@ -77,6 +77,70 @@ void main() {
     expect(second.similarityPercent, '51.00');
   });
 
+  /// Las copias de la miniatura y del clip, que es lo que queda cuando las URLs
+  /// de trace.moe ya caducaron.
+  group('copias de la escena', () {
+    final best = entry.results.first;
+    final conCopias = entry.copyWith(
+      media: {
+        best.videoUrl: '/datos/historial/abc-123-clip.mp4',
+        best.imageUrl: '/datos/historial/abc-123-mini.jpg',
+      },
+    );
+
+    test('sobreviven la ida y vuelta, con la ruta rearmada', () {
+      final json = jsonDecode(jsonEncode(conCopias.toJson()))
+          as Map<String, dynamic>;
+
+      // En disco va sólo el nombre del archivo, igual que con la imagen.
+      expect(
+        (json['media'] as Map<String, dynamic>)[best.videoUrl],
+        'abc-123-clip.mp4',
+      );
+
+      final restored =
+          SavedSearch.fromJson(json, directory: '/contenedor-nuevo/historial');
+      expect(
+        restored.localVideoOf(restored.best)!.path,
+        '/contenedor-nuevo/historial${Platform.pathSeparator}abc-123-clip.mp4',
+      );
+      expect(
+        restored.localImageOf(restored.best)!.path,
+        '/contenedor-nuevo/historial${Platform.pathSeparator}abc-123-mini.jpg',
+      );
+    });
+
+    test('una entrada de antes de guardar clips se lee sin copias', () {
+      final json = jsonDecode(jsonEncode(entry.toJson())) as Map<String, dynamic>
+        ..remove('media');
+
+      final restored = SavedSearch.fromJson(json, directory: '/datos');
+      expect(restored.media, isEmpty);
+      expect(restored.localVideoOf(restored.best), isNull);
+    });
+
+    test('falta el clip de la principal y las miniaturas con URL', () {
+      final missing = entry.missingMedia;
+
+      // El clip se pide igual que se reproduce: tamaño grande y con audio.
+      expect(missing[best.videoUrl].toString(),
+          'https://trace.moe/video.mp4?size=l');
+      expect(missing[best.imageUrl].toString(), 'https://trace.moe/image.jpg');
+      // La segunda coincidencia no trae URLs: no hay nada que bajar de ella.
+      expect(missing, hasLength(2));
+    });
+
+    test('lo que ya está bajado no vuelve a pedirse', () {
+      expect(conCopias.missingMedia, isEmpty);
+    });
+
+    test('una URL vacía nunca tiene copia', () {
+      final second = conCopias.results[1];
+      expect(conCopias.localImageOf(second), isNull);
+      expect(conCopias.localVideoOf(second), isNull);
+    });
+  });
+
   /// Lo que teclea el usuario en el buscador del historial.
   group('buscar en el historial', () {
     SavedSearch conAnime({

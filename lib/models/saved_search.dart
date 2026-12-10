@@ -15,6 +15,7 @@ class SavedSearch {
     required this.imagePath,
     required this.imageHash,
     required this.results,
+    this.media = const {},
   });
 
   final String id;
@@ -32,8 +33,79 @@ class SavedSearch {
 
   final List<TraceResult> results;
 
+  /// Copias locales de lo que trace.moe sirve sólo por un tiempo: la URL tal
+  /// como viene en el resultado (`imageUrl` o `videoUrl`) apunta a la ruta
+  /// absoluta del archivo descargado.
+  ///
+  /// Las URLs de las miniaturas y del clip caducan (la API responde 410,
+  /// "Preview link has expired"), así que una búsqueda que se abre días
+  /// después sólo conserva la escena si se bajó al guardarla.
+  ///
+  /// La clave es la URL y no la posición del resultado: si la entrada se
+  /// vuelve a buscar y cambian los resultados, una copia vieja no puede quedar
+  /// pegada a una coincidencia que no es la suya. En disco va sólo el nombre
+  /// del archivo, por lo mismo que [imagePath].
+  final Map<String, String> media;
+
   /// La coincidencia más alta, que es la que se muestra como resultado.
   TraceResult get best => results.first;
+
+  /// La miniatura guardada de [result], o null si no se bajó.
+  File? localImageOf(TraceResult result) => _local(result.imageUrl);
+
+  /// El clip guardado de [result], o null si no se bajó. Sólo se baja el de la
+  /// coincidencia principal, que es la única que muestra video.
+  File? localVideoOf(TraceResult result) => _local(result.videoUrl);
+
+  File? _local(String url) {
+    if (url.isEmpty) return null;
+    final path = media[url];
+    return path == null ? null : File(path);
+  }
+
+  /// Lo que falta bajar para que la entrada no dependa de trace.moe: el clip
+  /// de la coincidencia principal y la miniatura de cada una, que es lo mismo
+  /// que muestran la pantalla de resultado y la de otras coincidencias.
+  ///
+  /// La clave es la URL del resultado (con la que se guarda en [media]) y el
+  /// valor, lo que hay que pedir: para el clip es [TraceResult.previewVideoUri],
+  /// el mismo tamaño y con el mismo audio que se reproduce en pantalla.
+  Map<String, Uri> get missingMedia {
+    final missing = <String, Uri>{};
+
+    final clip = best.previewVideoUri;
+    if (clip != null && !media.containsKey(best.videoUrl)) {
+      missing[best.videoUrl] = clip;
+    }
+
+    for (final result in results) {
+      final url = result.imageUrl;
+      if (url.isEmpty || media.containsKey(url)) continue;
+      final uri = Uri.tryParse(url);
+      if (uri != null && uri.hasScheme) missing[url] = uri;
+    }
+    return missing;
+  }
+
+  /// Si [url] es la miniatura o el clip de alguno de los resultados.
+  bool references(String url) => results.any(
+        (r) => url.isNotEmpty && (r.imageUrl == url || r.videoUrl == url),
+      );
+
+  SavedSearch copyWith({
+    DateTime? searchedAt,
+    List<TraceResult>? results,
+    Map<String, String>? media,
+  }) {
+    return SavedSearch(
+      id: id,
+      searchedAt: searchedAt ?? this.searchedAt,
+      imagePath: imagePath,
+      imageHash: imageHash,
+      results: results ?? this.results,
+      media: media ?? this.media,
+    );
+  }
 
   /// Con qué se lista esta entrada: el título del anime, o el nombre del
   /// archivo si la búsqueda es anterior a que la app pidiera los datos de
@@ -44,7 +116,7 @@ class SavedSearch {
 
   /// Se parte por ambos separadores: la ruta se arma en Android/iOS (`/`) pero
   /// los tests corren en el escritorio, donde Platform.pathSeparator es otro.
-  String get imageFileName => imagePath.split(RegExp(r'[/\\]')).last;
+  String get imageFileName => _fileName(imagePath);
 
   /// Si esta entrada responde a lo que se escribió en el buscador del
   /// historial.
@@ -88,24 +160,39 @@ class SavedSearch {
         'imageFileName': imageFileName,
         'imageHash': imageHash,
         'results': results.map((r) => r.toJson()).toList(),
+        'media': media.map((url, path) => MapEntry(url, _fileName(path))),
       };
 
   /// [directory] es la carpeta donde viven las imágenes del historial; con ella
   /// se rearma la ruta absoluta que se guardó sólo como nombre de archivo.
+  ///
+  /// Las entradas anteriores a que se guardaran los clips no traen `media`:
+  /// quedan sin copias locales y la pantalla usa las URLs, como antes.
   factory SavedSearch.fromJson(
     Map<String, dynamic> json, {
     required String directory,
   }) {
-    final fileName = json['imageFileName'] as String;
+    String pathOf(String fileName) =>
+        '$directory${Platform.pathSeparator}$fileName';
+
+    final media = json['media'];
     return SavedSearch(
       id: json['id'] as String,
       searchedAt: DateTime.parse(json['searchedAt'] as String),
-      imagePath: '$directory${Platform.pathSeparator}$fileName',
+      imagePath: pathOf(json['imageFileName'] as String),
       imageHash: json['imageHash'] as String,
       results: (json['results'] as List<dynamic>)
           .cast<Map<String, dynamic>>()
           .map(TraceResult.fromJson)
           .toList(),
+      media: media is Map<String, dynamic>
+          ? {
+              for (final MapEntry(:key, :value) in media.entries)
+                if (value is String) key: pathOf(value),
+            }
+          : const {},
     );
   }
+
+  static String _fileName(String path) => path.split(RegExp(r'[/\\]')).last;
 }
