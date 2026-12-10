@@ -460,10 +460,14 @@ class _HistorySection extends StatelessWidget {
               const Divider(height: 1, indent: 16, endIndent: 16),
               ListTile(
                 leading: const Icon(Icons.phone_android),
-                title: const Text('Sólo en este teléfono'),
+                title: const Text('Guardado en este teléfono'),
+                // Antes decía que al desinstalar se iba con la app, pero el
+                // respaldo de Android lo restaura si el usuario lo tiene
+                // activado (sin los clips: ver data_extraction_rules.xml).
                 subtitle: const Text(
-                  'El historial no se sube a ningún servidor ni se '
-                  'sincroniza. Si desinstalas la app, se va con ella.',
+                  'La app no lo sube a ningún servidor ni lo sincroniza. Lo '
+                  'único que lo saca del teléfono es el respaldo del sistema, '
+                  'si lo tienes activado, igual que con tus otras apps.',
                 ),
                 titleTextStyle: theme.textTheme.bodyLarge,
               ),

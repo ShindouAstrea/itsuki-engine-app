@@ -267,11 +267,12 @@ void main() {
           headers: {'content-type': 'image/jpeg'});
     }
 
-    /// Lo que hay en la carpeta del historial, sin el índice.
+    /// Lo que hay en la carpeta del historial, escenas incluidas, sin el
+    /// índice.
     List<String> files() => Directory(
           '${root.path}${Platform.pathSeparator}historial',
         )
-            .listSync()
+            .listSync(recursive: true)
             .whereType<File>()
             .map((f) => f.uri.pathSegments.last)
             .where((name) => !name.startsWith('index.json'))
@@ -309,6 +310,42 @@ void main() {
       final reread = (await service.all()).single;
       expect(await reread.localVideoOf(reread.best)!.exists(), isTrue);
       expect(reread.missingMedia, isEmpty);
+
+      // En la subcarpeta que queda fuera del respaldo de Android.
+      expect(
+        reread.localVideoOf(reread.best)!.parent.uri.pathSegments,
+        contains('escenas'),
+      );
+      // Y cuenta en lo que Configuración dice que ocupa el historial.
+      expect(
+        await service.sizeInBytes(),
+        greaterThanOrEqualTo(sample.bytes.length + clip.length),
+      );
+    });
+
+    test('las copias que ya no están se quitan del índice', () async {
+      // Es lo que deja restaurar un respaldo de Android: el índice vuelve,
+      // la carpeta de escenas no.
+      var caducado = false;
+      final service = HistoryService(
+        client: MockClient((request) async =>
+            caducado ? http.Response('', 410) : trace(request)),
+      );
+
+      final saved = (await service.saveMedia(await guardar(service)))!;
+      expect(saved.hasClip, isTrue);
+
+      await Directory(
+        '${root.path}${Platform.pathSeparator}historial'
+        '${Platform.pathSeparator}escenas',
+      ).delete(recursive: true);
+      caducado = true;
+
+      final pruned = await service.saveMedia(saved);
+      expect(pruned, isNotNull);
+      expect(pruned!.hasClip, isFalse);
+      expect(pruned.media, isEmpty);
+      expect((await service.all()).single.hasClip, isFalse);
     });
 
     test('si las URLs ya caducaron no queda nada a medias', () async {
@@ -445,6 +482,43 @@ void main() {
       expect(await descarga, isNull);
       expect(await service.all(), isEmpty);
       expect(files(), isEmpty);
+    });
+  });
+
+  group('nota', () {
+    test('se guarda y se lee', () async {
+      final saved = await history.save(
+        image: sample,
+        hash: HistoryService.hashOf(sample.bytes),
+        results: results,
+      );
+
+      final updated =
+          await history.setNote(saved.id, '  La canción del ending  ');
+
+      // Sin los espacios sobrantes del teclado.
+      expect(updated!.note, 'La canción del ending');
+      expect((await history.all()).single.note, 'La canción del ending');
+      expect(await history.search('ending'), hasLength(1));
+    });
+
+    test('sobre una entrada que ya no está no hace nada', () async {
+      expect(await history.setNote('no-existe', 'algo'), isNull);
+      expect(await history.all(), isEmpty);
+    });
+
+    test('volver a buscar la misma imagen no borra la nota', () async {
+      // El resultado se reemplaza por el nuevo; el motivo por el que se
+      // guardó sigue siendo el mismo.
+      final hash = HistoryService.hashOf(sample.bytes);
+      final saved =
+          await history.save(image: sample, hash: hash, results: results);
+      await history.setNote(saved.id, 'Para Cami');
+
+      final again =
+          await history.save(image: sample, hash: hash, results: results);
+
+      expect(again.note, 'Para Cami');
     });
   });
 

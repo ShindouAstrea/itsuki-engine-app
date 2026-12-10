@@ -65,12 +65,12 @@ class _ResponseScreenState extends State<ResponseScreen> {
   /// Se hace desde acá porque esta pantalla es el punto por el que pasa toda
   /// búsqueda guardada: la del autoguardado, la que se marca a mano y la que
   /// se abre desde el historial. En la última sólo hay algo que hacer si la
-  /// entrada es anterior a que se guardaran los clips, o si la vez anterior no
-  /// se llegó a bajar; si las URLs ya caducaron, falla callado y la pantalla
-  /// queda como estaba.
+  /// entrada es anterior a que se guardaran los clips, si la vez anterior no
+  /// se llegó a bajar, o si las copias se perdieron al restaurar un respaldo;
+  /// si las URLs ya caducaron, falla callado y la pantalla queda como estaba.
   Future<void> _keepMedia() async {
     final entry = _saved;
-    if (entry == null || entry.missingMedia.isEmpty) return;
+    if (entry == null) return;
 
     final updated = await _history.saveMedia(entry);
     // Pudo haberse quitado del historial mientras se bajaba.
@@ -92,18 +92,54 @@ class _ResponseScreenState extends State<ResponseScreen> {
         setState(() => _saved = null);
         _notify('Quitado del historial');
       } else {
-        final entry = await _history.save(
-          image: widget.source,
-          hash: widget.imageHash,
-          results: widget.results,
-        );
-        if (!mounted) return;
-        setState(() => _saved = entry);
-        _notify('Guardado en el historial');
-        unawaited(_keepMedia());
+        await _save();
       }
     } on FileSystemException catch (error) {
       _notify('No se pudo guardar: ${error.message}');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<SavedSearch?> _save() async {
+    final entry = await _history.save(
+      image: widget.source,
+      hash: widget.imageHash,
+      results: widget.results,
+    );
+    if (!mounted) return null;
+    setState(() => _saved = entry);
+    _notify('Guardado en el historial');
+    unawaited(_keepMedia());
+    return entry;
+  }
+
+  /// Anotar por qué se guardó. En una búsqueda que todavía no está guardada,
+  /// anotar la guarda: una nota sin entrada en el historial no tendría dónde
+  /// quedar.
+  Future<void> _editNote() async {
+    final note = await showDialog<String>(
+      context: context,
+      builder: (_) => _NoteDialog(initial: _saved?.note ?? ''),
+    );
+    if (note == null || !mounted || _saving) return; // canceló
+    // Una nota vacía sobre algo sin guardar no es motivo para guardarlo.
+    if (_saved == null && note.trim().isEmpty) return;
+
+    setState(() => _saving = true);
+    try {
+      final entry = _saved ?? await _save();
+      if (entry == null) return;
+
+      final updated = await _history.setNote(entry.id, note);
+      if (!mounted) return;
+      if (updated == null) {
+        _notify('La búsqueda ya no está en el historial');
+        return;
+      }
+      setState(() => _saved = updated);
+    } on FileSystemException catch (error) {
+      _notify('No se pudo guardar la nota: ${error.message}');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -153,6 +189,15 @@ class _ResponseScreenState extends State<ResponseScreen> {
                     match: best,
                     saved: _saved,
                   ),
+                  // Justo debajo de la escena: al volver a una búsqueda días
+                  // después, el clip dice qué era y esto, para qué se guardó.
+                  if (HistoryService.isAvailable) ...[
+                    const SizedBox(height: 12),
+                    _NoteCard(
+                      note: _saved?.note ?? '',
+                      onEdit: _saving ? null : _editNote,
+                    ),
+                  ],
                   const SizedBox(height: 20),
                   Card(
                     child: Padding(
@@ -339,6 +384,95 @@ class _ExternalLinks extends StatelessWidget {
             ),
           ),
         ],
+      ],
+    );
+  }
+}
+
+/// La nota de la búsqueda, o la invitación a escribirla.
+class _NoteCard extends StatelessWidget {
+  const _NoteCard({required this.note, required this.onEdit});
+
+  final String note;
+  final VoidCallback? onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final empty = note.isEmpty;
+
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        onTap: onEdit,
+        leading: Icon(
+          empty ? Icons.edit_note : Icons.sticky_note_2_outlined,
+          color: theme.colorScheme.primary,
+        ),
+        title: Text(empty ? 'Agregar una nota' : note),
+        subtitle: empty
+            ? const Text('¿Por qué guardas esta búsqueda?')
+            : null,
+        trailing: empty
+            ? null
+            : Icon(
+                Icons.edit_outlined,
+                size: 20,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+      ),
+    );
+  }
+}
+
+class _NoteDialog extends StatefulWidget {
+  const _NoteDialog({required this.initial});
+
+  final String initial;
+
+  @override
+  State<_NoteDialog> createState() => _NoteDialogState();
+}
+
+class _NoteDialogState extends State<_NoteDialog> {
+  late final _field = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _field.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('¿Por qué la guardas?'),
+      content: TextField(
+        controller: _field,
+        autofocus: true,
+        minLines: 2,
+        maxLines: 5,
+        maxLength: 280,
+        textCapitalization: TextCapitalization.sentences,
+        decoration: const InputDecoration(
+          hintText: 'La canción del ending, para recomendársela a alguien…',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        if (widget.initial.isNotEmpty)
+          TextButton(
+            onPressed: () => Navigator.pop(context, ''),
+            child: const Text('Borrar nota'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancelar'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, _field.text),
+          child: const Text('Guardar'),
+        ),
       ],
     );
   }

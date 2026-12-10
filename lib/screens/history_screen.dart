@@ -153,7 +153,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
 }
 
 /// Busca por título del anime, por sus títulos alternativos y por el nombre del
-/// archivo, en la coincidencia principal y en las otras de la misma búsqueda.
+/// archivo, en la coincidencia principal y en las otras de la misma búsqueda, y
+/// por la nota que se le haya puesto.
 class _SearchField extends StatelessWidget {
   const _SearchField({required this.controller, required this.onChanged});
 
@@ -170,7 +171,7 @@ class _SearchField extends StatelessWidget {
         textInputAction: TextInputAction.search,
         decoration: InputDecoration(
           isDense: true,
-          hintText: 'Buscar por título',
+          hintText: 'Buscar por título o nota',
           prefixIcon: const Icon(Icons.search, size: 20),
           border: const OutlineInputBorder(),
           suffixIcon: controller.text.isEmpty
@@ -214,15 +215,34 @@ class _HistoryTile extends StatelessWidget {
         ),
         subtitle: Padding(
           padding: const EdgeInsets.only(top: 6),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SimilarityChip(similarity: entry.best.similarity),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  formatSearchDate(context, entry.searchedAt),
+              // La nota va antes que los datos: es lo que el usuario escribió
+              // para reconocer la entrada, así que es lo primero que busca.
+              if (entry.note.isNotEmpty) ...[
+                Text(
+                  entry.note,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodyMedium
+                      ?.copyWith(fontStyle: FontStyle.italic),
                 ),
+                const SizedBox(height: 6),
+              ],
+              Row(
+                children: [
+                  SimilarityChip(similarity: entry.best.similarity),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      formatSearchDate(context, entry.searchedAt),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -238,6 +258,11 @@ class _HistoryTile extends StatelessWidget {
   }
 }
 
+/// La escena encontrada, con una marca si su clip quedó guardado.
+///
+/// Es la miniatura bajada de trace.moe; si no la hay (búsquedas anteriores a
+/// que se guardaran, o restauradas de un respaldo), la imagen que se buscó,
+/// como antes.
 class _Thumbnail extends StatelessWidget {
   const _Thumbnail({required this.entry});
 
@@ -246,12 +271,8 @@ class _Thumbnail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(10),
-      child: SizedBox(
-        width: 56,
-        height: 56,
-        child: Image.file(
+
+    Widget searched() => Image.file(
           entry.imageFile,
           fit: BoxFit.cover,
           errorBuilder: (_, _, _) => ColoredBox(
@@ -262,6 +283,46 @@ class _Thumbnail extends StatelessWidget {
               color: scheme.onSurfaceVariant,
             ),
           ),
+        );
+
+    final scene = entry.localImageOf(entry.best);
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: SizedBox(
+        width: 56,
+        height: 56,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (scene != null)
+              Image.file(
+                scene,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => searched(),
+              )
+            else
+              searched(),
+            if (entry.hasClip)
+              Align(
+                alignment: Alignment.bottomRight,
+                child: Container(
+                  margin: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.6),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Semantics(
+                    label: 'Con clip guardado',
+                    child: const Icon(
+                      Icons.play_arrow_rounded,
+                      size: 16,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -280,7 +341,7 @@ class _NoMatches extends StatelessWidget {
       icon: Icons.search_off,
       title: 'Sin coincidencias',
       message: 'Ninguna búsqueda guardada responde a "$query". Se busca por '
-          'título del anime y por nombre de archivo.',
+          'título del anime, por nombre de archivo y por tus notas.',
     );
   }
 }

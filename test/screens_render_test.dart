@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:itsukiengine/models/anilist_info.dart';
 import 'package:itsukiengine/models/picked_image.dart';
+import 'package:itsukiengine/models/saved_search.dart';
 import 'package:itsukiengine/models/trace_result.dart';
 import 'package:itsukiengine/screens/home_screen.dart';
 import 'package:itsukiengine/screens/more_results_screen.dart';
@@ -214,6 +215,61 @@ void main() {
     // Llega hasta acá con el filtro apagado; con el filtro puesto, la API ni
     // devuelve el resultado (ver trace_moe_api_test).
     expect(find.text('Contenido +18'), findsOneWidget);
+  });
+
+  testWidgets('la nota se ofrece en el resultado', (tester) async {
+    await pumpAt(
+      tester,
+      wrap(
+        ResponseScreen(
+          results: results,
+          source: _blankImage(),
+          imageHash: 'abc',
+        ),
+      ),
+      const Size(320, 568),
+    );
+
+    expect(find.text('Agregar una nota'), findsOneWidget);
+    expect(find.text('¿Por qué guardas esta búsqueda?'), findsOneWidget);
+  });
+
+  testWidgets('una búsqueda guardada muestra su nota', (tester) async {
+    // Resultados sin URLs: así la pantalla no intenta bajar la escena.
+    const sinUrls = [
+      TraceResult(
+        filename: 'x.mkv',
+        imageUrl: '',
+        videoUrl: '',
+        similarity: 0.95,
+      ),
+    ];
+    await pumpAt(
+      tester,
+      wrap(
+        ResponseScreen(
+          results: sinUrls,
+          source: _blankImage(),
+          imageHash: 'abc',
+          saved: SavedSearch(
+            id: 'x',
+            searchedAt: DateTime(2026, 12, 10),
+            imagePath: '/no/existe.jpg',
+            imageHash: 'abc',
+            results: sinUrls,
+            note: 'La canción del ending, para recomendársela a alguien que '
+                'no conoce la serie y le gusta el rock',
+          ),
+        ),
+      ),
+      const Size(320, 568),
+    );
+
+    expect(
+      find.textContaining('La canción del ending'),
+      findsOneWidget,
+    );
+    expect(find.text('Agregar una nota'), findsNothing);
   });
 
   testWidgets('el veredicto cambia con el porcentaje', (tester) async {

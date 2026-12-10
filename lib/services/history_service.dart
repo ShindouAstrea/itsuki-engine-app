@@ -17,12 +17,15 @@ import '../models/trace_result.dart';
 /// Historial de búsquedas guardado en el dispositivo.
 ///
 /// Todo vive en `<datos de la app>/historial/`: un `index.json` con los datos
-/// de cada búsqueda, una copia de la imagen buscada por entrada y, desde que se
-/// guardan, las miniaturas y el clip de la escena (ver [saveMedia]). Es poco
-/// volumen y se lee entero de una vez, así que no hace falta una base de datos.
+/// de cada búsqueda y una copia de la imagen buscada por entrada, y en
+/// `historial/escenas/` las miniaturas y el clip de la escena (ver
+/// [saveMedia]). Es poco volumen y se lee entero de una vez, así que no hace
+/// falta una base de datos.
 ///
-/// Nada de esto sale del teléfono: la app ya no sube la imagen a ningún lado
-/// más que a trace.moe al momento de buscar.
+/// La app no sube nada de esto a ningún lado: la imagen sólo viaja a trace.moe
+/// al momento de buscar. Lo único que lo saca del teléfono es el respaldo del
+/// propio Android, si el usuario lo tiene activado, y de ese respaldo quedan
+/// fuera las escenas (ver `android/app/src/main/res/xml/`).
 class HistoryService {
   /// [client] es para las pruebas; la app usa el de siempre.
   HistoryService({this._client});
@@ -73,6 +76,16 @@ class HistoryService {
 
   Future<File> _index() async =>
       File('${(await _dir()).path}${Platform.pathSeparator}$_indexFile');
+
+  /// Donde van las miniaturas y los clips. Se crea recién cuando hay algo que
+  /// bajar.
+  Future<Directory> _mediaDir() async {
+    final dir = Directory(
+      '${(await _dir()).path}${Platform.pathSeparator}${SavedSearch.mediaFolder}',
+    );
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return dir;
+  }
 
   /// El historial necesita una carpeta de datos, y en web `path_provider` no
   /// tiene implementación. Ahí queda desactivado en vez de reventar.
@@ -203,29 +216,45 @@ class HistoryService {
   /// única forma de llegar a tiempo. Llamarlo otra vez sobre la misma entrada
   /// sólo intenta lo que falta.
   ///
-  /// Devuelve la entrada con las copias agregadas, o null si no se pudo bajar
-  /// nada nuevo o la entrada se borró mientras tanto (en ese caso lo bajado se
-  /// borra también). No lanza: corre en segundo plano y quedarse sin el clip
-  /// no es motivo para mostrarle un error a nadie; la pantalla sigue usando
-  /// las URLs mientras sirvan.
+  /// También quita del índice las copias cuyo archivo ya no está. Es lo que
+  /// queda después de restaurar un respaldo de Android, que trae el índice
+  /// pero no `escenas/`: sin esto, la entrada seguiría diciendo que tiene clip.
+  ///
+  /// Devuelve la entrada actualizada, o null si no cambió nada o la entrada se
+  /// borró mientras tanto (en ese caso lo bajado se borra también). No lanza:
+  /// corre en segundo plano y quedarse sin el clip no es motivo para mostrarle
+  /// un error a nadie; la pantalla sigue usando las URLs mientras sirvan.
   Future<SavedSearch?> saveMedia(SavedSearch entry) async {
     if (!isAvailable) return null;
-    final missing = entry.missingMedia;
-    if (missing.isEmpty) return null;
 
     final downloaded = <String, String>{};
     try {
-      final dir = await _dir();
-      await Future.wait(missing.entries.map((target) async {
-        final path = await _download(
-          target.value,
-          dir: dir,
-          entryId: entry.id,
-          isVideo: target.key == entry.best.videoUrl,
-        );
-        if (path != null) downloaded[target.key] = path;
-      }));
-      if (downloaded.isEmpty) return null;
+      final gone = <String>{};
+      for (final MapEntry(key: url, value: path) in entry.media.entries) {
+        if (!await File(path).exists()) gone.add(url);
+      }
+      final missing = entry
+          .copyWith(
+            media: {...entry.media}..removeWhere((url, _) => gone.contains(url)),
+          )
+          .missingMedia;
+      if (missing.isEmpty && gone.isEmpty) return null;
+
+      if (missing.isNotEmpty) {
+        // Por la fila: si "borrar todo" estuviera borrando la carpeta justo
+        // cuando esto la crea, el borrado fallaría con "directorio no vacío".
+        final dir = await _locked(_mediaDir);
+        await Future.wait(missing.entries.map((target) async {
+          final path = await _download(
+            target.value,
+            dir: dir,
+            entryId: entry.id,
+            isVideo: target.key == entry.best.videoUrl,
+          );
+          if (path != null) downloaded[target.key] = path;
+        }));
+      }
+      if (downloaded.isEmpty && gone.isEmpty) return null;
 
       return await _locked(() async {
         // Se relee: mientras se bajaba, la entrada pudo borrarse o volver a
@@ -234,21 +263,29 @@ class HistoryService {
         final index = entries.indexWhere((e) => e.id == entry.id);
         final current = index < 0 ? null : entries[index];
 
+        final media = {...?current?.media};
+        for (final url in gone) {
+          final path = media[url];
+          if (path != null && !await File(path).exists()) media.remove(url);
+        }
+
         final adopted = <String, String>{};
         for (final MapEntry(key: url, value: path) in downloaded.entries) {
           final stillWanted = current != null &&
               current.references(url) &&
-              !current.media.containsKey(url);
+              !media.containsKey(url);
           if (stillWanted) {
             adopted[url] = path;
           } else {
             await _deleteQuietly(File(path));
           }
         }
-        if (current == null || adopted.isEmpty) return null;
+        if (current == null) return null;
+        if (adopted.isEmpty && media.length == current.media.length) {
+          return null;
+        }
 
-        final updated =
-            current.copyWith(media: {...current.media, ...adopted});
+        final updated = current.copyWith(media: {...media, ...adopted});
         entries[index] = updated;
         await _write(entries);
         return updated;
@@ -312,6 +349,21 @@ class HistoryService {
     };
   }
 
+  /// Cambia la nota de una entrada. Devuelve la entrada actualizada, o null si
+  /// ya no está en el historial.
+  Future<SavedSearch?> setNote(String id, String note) {
+    return _locked(() async {
+      final entries = await _readAll();
+      final index = entries.indexWhere((e) => e.id == id);
+      if (index < 0) return null;
+
+      final updated = entries[index].copyWith(note: note.trim());
+      entries[index] = updated;
+      await _write(entries);
+      return updated;
+    });
+  }
+
   /// Borra una entrada, la imagen que tenía asociada y sus copias de la
   /// escena.
   Future<void> delete(String id) {
@@ -333,10 +385,23 @@ class HistoryService {
   }
 
   /// Borra el historial completo, imágenes y clips incluidos.
+  ///
+  /// Reintenta un par de veces porque una descarga en segundo plano puede
+  /// estar escribiendo un clip justo en ese momento, y en Windows un archivo
+  /// abierto impide borrar su carpeta. Lo que esa descarga termine después ya
+  /// no tiene dónde escribirse.
   Future<void> clear() {
     return _locked(() async {
       final dir = await _dir();
-      if (await dir.exists()) await dir.delete(recursive: true);
+      for (var attempt = 1;; attempt++) {
+        try {
+          if (await dir.exists()) await dir.delete(recursive: true);
+          break;
+        } on FileSystemException {
+          if (attempt >= 3) rethrow;
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+        }
+      }
       _cachedDir = null;
     });
   }
@@ -346,7 +411,8 @@ class HistoryService {
     if (!isAvailable) return 0;
     final dir = await _dir();
     var total = 0;
-    await for (final entity in dir.list()) {
+    // Recursivo: las escenas van en una subcarpeta y son lo que más pesa.
+    await for (final entity in dir.list(recursive: true)) {
       if (entity is File) total += await entity.length();
     }
     return total;

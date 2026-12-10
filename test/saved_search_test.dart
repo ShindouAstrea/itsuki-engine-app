@@ -100,14 +100,18 @@ void main() {
 
       final restored =
           SavedSearch.fromJson(json, directory: '/contenedor-nuevo/historial');
+      // En su subcarpeta, que es la que queda fuera del respaldo de Android.
+      final sep = Platform.pathSeparator;
+      final escenas = '/contenedor-nuevo/historial${sep}escenas$sep';
       expect(
         restored.localVideoOf(restored.best)!.path,
-        '/contenedor-nuevo/historial${Platform.pathSeparator}abc-123-clip.mp4',
+        '${escenas}abc-123-clip.mp4',
       );
       expect(
         restored.localImageOf(restored.best)!.path,
-        '/contenedor-nuevo/historial${Platform.pathSeparator}abc-123-mini.jpg',
+        '${escenas}abc-123-mini.jpg',
       );
+      expect(restored.hasClip, isTrue);
     });
 
     test('una entrada de antes de guardar clips se lee sin copias', () {
@@ -138,6 +142,32 @@ void main() {
       final second = conCopias.results[1];
       expect(conCopias.localImageOf(second), isNull);
       expect(conCopias.localVideoOf(second), isNull);
+      expect(entry.hasClip, isFalse);
+    });
+  });
+
+  group('nota', () {
+    test('sobrevive la ida y vuelta', () {
+      final conNota = entry.copyWith(note: 'La canción del ending');
+      final restored = SavedSearch.fromJson(
+        jsonDecode(jsonEncode(conNota.toJson())) as Map<String, dynamic>,
+        directory: '/datos/historial',
+      );
+
+      expect(restored.note, 'La canción del ending');
+    });
+
+    test('una entrada de antes de las notas se lee sin nota', () {
+      final json = entry.toJson()..remove('note');
+      expect(SavedSearch.fromJson(json, directory: '/datos').note, '');
+    });
+
+    test('el buscador también mira la nota', () {
+      final conNota = entry.copyWith(note: 'Recomendársela a Cami');
+
+      expect(conNota.matches('cami'), isTrue);
+      expect(conNota.matches('recomendarsela'), isTrue); // sin tilde
+      expect(entry.matches('cami'), isFalse);
     });
   });
 

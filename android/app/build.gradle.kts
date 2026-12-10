@@ -70,8 +70,21 @@ android {
             } else {
                 signingConfigs.getByName("debug")
             }
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // R8: achica, optimiza y ofusca el código Java/Kotlin (el de los
+            // plugins y el embedding de Flutter; el Dart va compilado aparte y
+            // no pasa por acá). Play Console mide la ofuscación del DEX y con
+            // esto apagado marcaba 1%, por debajo del 25% que pide para no
+            // afectar la visibilidad de la app.
+            //
+            // Los plugins traen sus propias reglas (uCrop, jni, media3) y el
+            // plugin de Flutter agrega las del embedding. Lo que haga falta
+            // además va en proguard-rules.pro.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 }

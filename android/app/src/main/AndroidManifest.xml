@@ -3,10 +3,15 @@
          manifests de debug y profile, y sin esto el APK de release no tiene red. -->
     <uses-permission android:name="android.permission.INTERNET"/>
 
+    <!-- Las reglas de respaldo dejan fuera los clips del historial: con ellos
+         se pasaría el tope de 25 MB del respaldo en la nube y Android no
+         respaldaría nada. Ver res/xml/data_extraction_rules.xml. -->
     <application
         android:label="Itsuki Engine"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules">
         <!-- launchMode singleTask y no el singleTop que trae la plantilla de
              Flutter: es lo que pide receive_sharing_intent para que compartir
              una imagen desde otra app reuse la instancia que ya está corriendo

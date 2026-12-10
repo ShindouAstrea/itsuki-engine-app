@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
 import '../models/trace_result.dart';
+import '../screens/scene_viewer_screen.dart';
 
 /// La escena encontrada, en movimiento.
 ///
@@ -116,12 +117,32 @@ class _ScenePreviewState extends State<ScenePreview> {
     }
   }
 
+  /// El sonido se lee del reproductor y no de un estado propio: el visor a
+  /// pantalla completa usa el mismo, y lo que se cambie allá tiene que verse
+  /// acá al volver. [_muted] sólo recuerda la preferencia para cuando se
+  /// carga otro clip.
   Future<void> _toggleSound() async {
     final controller = _controller;
     if (controller == null) return;
-    final muted = !_muted;
+    final muted = controller.value.volume != 0;
+    _muted = muted;
     await controller.setVolume(muted ? 0 : 1);
-    if (mounted) setState(() => _muted = muted);
+  }
+
+  Future<void> _openViewer() async {
+    final controller = _controller;
+    if (controller == null) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => SceneViewerScreen(
+          controller: controller,
+          result: widget.result,
+          localVideo: widget.localVideo,
+        ),
+      ),
+    );
+    if (mounted) _muted = controller.value.volume == 0;
   }
 
   @override
@@ -141,20 +162,45 @@ class _ScenePreviewState extends State<ScenePreview> {
         // se ve, y si nunca carga, se queda.
         _Thumbnail(url: widget.result.imageUrl, local: widget.localImage),
         if (controller != null) ...[
-          FittedBox(
-            fit: BoxFit.cover,
-            clipBehavior: Clip.hardEdge,
-            child: SizedBox(
-              width: controller.value.size.width,
-              height: controller.value.size.height,
-              child: VideoPlayer(controller),
+          GestureDetector(
+            onTap: _openViewer,
+            child: FittedBox(
+              fit: BoxFit.cover,
+              clipBehavior: Clip.hardEdge,
+              child: SizedBox(
+                width: controller.value.size.width,
+                height: controller.value.size.height,
+                child: VideoPlayer(controller),
+              ),
             ),
           ),
           Align(
             alignment: Alignment.bottomRight,
             child: Padding(
               padding: const EdgeInsets.all(8),
-              child: _SoundButton(muted: _muted, onTap: _toggleSound),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ValueListenableBuilder<VideoPlayerValue>(
+                    valueListenable: controller,
+                    builder: (context, value, _) => _OverlayButton(
+                      onTap: _toggleSound,
+                      tooltip: value.volume == 0
+                          ? 'Activar el sonido'
+                          : 'Silenciar',
+                      icon: value.volume == 0
+                          ? Icons.volume_off
+                          : Icons.volume_up,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  _OverlayButton(
+                    onTap: _openViewer,
+                    tooltip: 'Ver en pantalla completa',
+                    icon: Icons.fullscreen,
+                  ),
+                ],
+              ),
             ),
           ),
         ],
@@ -223,11 +269,16 @@ class _Placeholder extends StatelessWidget {
 
 /// Píldora oscura, como el resto de los controles que van encima de un
 /// fotograma: cualquier escena puede ser clara u oscura debajo.
-class _SoundButton extends StatelessWidget {
-  const _SoundButton({required this.muted, required this.onTap});
+class _OverlayButton extends StatelessWidget {
+  const _OverlayButton({
+    required this.onTap,
+    required this.tooltip,
+    required this.icon,
+  });
 
-  final bool muted;
   final VoidCallback onTap;
+  final String tooltip;
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) {
@@ -237,10 +288,10 @@ class _SoundButton extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: IconButton(
         onPressed: onTap,
-        tooltip: muted ? 'Activar el sonido' : 'Silenciar',
+        tooltip: tooltip,
         iconSize: 20,
         color: Colors.white,
-        icon: Icon(muted ? Icons.volume_off : Icons.volume_up),
+        icon: Icon(icon),
       ),
     );
   }

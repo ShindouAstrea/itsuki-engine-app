@@ -16,7 +16,15 @@ class SavedSearch {
     required this.imageHash,
     required this.results,
     this.media = const {},
+    this.note = '',
   });
+
+  /// Subcarpeta del historial donde van las copias de [media].
+  ///
+  /// Van aparte de la imagen buscada y del índice para poder dejarlas fuera
+  /// del respaldo en la nube de Android, que tiene un tope de 25 MB por app y
+  /// que, si se pasa, no respalda nada (ver `res/xml/data_extraction_rules.xml`).
+  static const mediaFolder = 'escenas';
 
   final String id;
   final DateTime searchedAt;
@@ -44,11 +52,19 @@ class SavedSearch {
   /// La clave es la URL y no la posición del resultado: si la entrada se
   /// vuelve a buscar y cambian los resultados, una copia vieja no puede quedar
   /// pegada a una coincidencia que no es la suya. En disco va sólo el nombre
-  /// del archivo, por lo mismo que [imagePath].
+  /// del archivo, por lo mismo que [imagePath], y se rearma contra
+  /// [mediaFolder].
   final Map<String, String> media;
+
+  /// Lo que el usuario anotó sobre por qué guardó la búsqueda. Vacío si no
+  /// anotó nada. El clip dice qué escena era; esto dice para qué la quería.
+  final String note;
 
   /// La coincidencia más alta, que es la que se muestra como resultado.
   TraceResult get best => results.first;
+
+  /// Si el clip de la escena principal quedó guardado.
+  bool get hasClip => localVideoOf(best) != null;
 
   /// La miniatura guardada de [result], o null si no se bajó.
   File? localImageOf(TraceResult result) => _local(result.imageUrl);
@@ -96,6 +112,7 @@ class SavedSearch {
     DateTime? searchedAt,
     List<TraceResult>? results,
     Map<String, String>? media,
+    String? note,
   }) {
     return SavedSearch(
       id: id,
@@ -104,6 +121,7 @@ class SavedSearch {
       imageHash: imageHash,
       results: results ?? this.results,
       media: media ?? this.media,
+      note: note ?? this.note,
     );
   }
 
@@ -123,12 +141,12 @@ class SavedSearch {
   ///
   /// Se mira la coincidencia principal y también las otras: si el resultado
   /// bueno era el tercero de la lista, buscarlo por su título tiene que
-  /// encontrar igual la entrada donde está.
+  /// encontrar igual la entrada donde está. Y la nota: "ending" tiene que
+  /// encontrar la búsqueda que se guardó por la canción del final.
   bool matches(String query) {
     final needle = _fold(query);
     if (needle.isEmpty) return true;
-    return results
-        .expand((r) => r.searchableText)
+    return [note, ...results.expand((r) => r.searchableText)]
         .any((text) => _fold(text).contains(needle));
   }
 
@@ -161,25 +179,26 @@ class SavedSearch {
         'imageHash': imageHash,
         'results': results.map((r) => r.toJson()).toList(),
         'media': media.map((url, path) => MapEntry(url, _fileName(path))),
+        if (note.isNotEmpty) 'note': note,
       };
 
   /// [directory] es la carpeta donde viven las imágenes del historial; con ella
   /// se rearma la ruta absoluta que se guardó sólo como nombre de archivo.
   ///
-  /// Las entradas anteriores a que se guardaran los clips no traen `media`:
-  /// quedan sin copias locales y la pantalla usa las URLs, como antes.
+  /// Las entradas anteriores a que se guardaran los clips no traen `media`, y
+  /// las anteriores a las notas no traen `note`: quedan sin copias locales y
+  /// sin nota, y la pantalla usa las URLs, como antes.
   factory SavedSearch.fromJson(
     Map<String, dynamic> json, {
     required String directory,
   }) {
-    String pathOf(String fileName) =>
-        '$directory${Platform.pathSeparator}$fileName';
-
+    final sep = Platform.pathSeparator;
     final media = json['media'];
+    final note = json['note'];
     return SavedSearch(
       id: json['id'] as String,
       searchedAt: DateTime.parse(json['searchedAt'] as String),
-      imagePath: pathOf(json['imageFileName'] as String),
+      imagePath: '$directory$sep${json['imageFileName'] as String}',
       imageHash: json['imageHash'] as String,
       results: (json['results'] as List<dynamic>)
           .cast<Map<String, dynamic>>()
@@ -188,9 +207,10 @@ class SavedSearch {
       media: media is Map<String, dynamic>
           ? {
               for (final MapEntry(:key, :value) in media.entries)
-                if (value is String) key: pathOf(value),
+                if (value is String) key: '$directory$sep$mediaFolder$sep$value',
             }
           : const {},
+      note: note is String ? note : '',
     );
   }
 

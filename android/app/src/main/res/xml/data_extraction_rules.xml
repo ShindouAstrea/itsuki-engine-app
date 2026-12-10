@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Respaldo de Android 12 en adelante (targetSdk 31+). En esas versiones el
+     sistema ignora backup_rules.xml para la nube y usa esto.
+
+     Sin reglas, Android respalda en la cuenta de Google del usuario todo lo que
+     hay en los datos de la app, historial incluido. Ese respaldo tiene un tope
+     de 25 MB por app y, si se pasa, NO SE RESPALDA NADA: ni el historial ni los
+     ajustes. Los clips de cada escena guardada lo pasan rápido.
+
+     Por eso quedan fuera sólo las escenas (clips y miniaturas de trace.moe). El
+     índice, las imágenes buscadas y ajustes.json siguen respaldándose: pesan
+     poco, y son lo que permite reconocer una imagen ya buscada sin gastar otra
+     consulta. Al restaurar, cada búsqueda vuelve sin su clip.
+
+     "root" es la carpeta de datos de la app; app_flutter es donde
+     path_provider deja getApplicationDocumentsDirectory (getDir("flutter")).
+
+     El traspaso directo entre teléfonos (device-transfer) no tiene tope, así
+     que ahí van también las escenas. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="app_flutter/historial/escenas" />
+    </cloud-backup>
+</data-extraction-rules>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Respaldo de Android 11 y anteriores. Lo mismo que data_extraction_rules.xml
+     (ver la explicación ahí): las escenas quedan fuera del respaldo en la nube
+     para no pasar el tope de 25 MB. En estas versiones la regla vale también
+     para el traspaso entre teléfonos; no hay forma de separarlas. -->
+<full-backup-content>
+    <exclude domain="root" path="app_flutter/historial/escenas" />
+</full-backup-content>

@@ -18,13 +18,15 @@ como referencia; este proyecto es independiente.
 | Recibir imágenes compartidas (iOS) | Pendiente — necesita una Share Extension en Xcode |
 | Cámara como origen, además de la galería | Hecho |
 | Guardado automático y buscador en el historial | Hecho |
+| Clip y miniaturas guardados con la búsqueda, notas, visor y compartir (2.2.0) | Hecho |
+| Reglas de respaldo de Android (los clips quedan fuera) | Hecho |
 | Cuota de trace.moe visible y clave de API opcional | Hecho |
 | Ícono de launcher (legacy + adaptativo) y splash nativo | Hecho |
 | `applicationId` idéntico al publicado | Hecho |
 | Config de firma leyendo `android/key.properties` | Hecho |
 | Keystore de EAS en su lugar y `.aab` firmado con él | Hecho |
 | `targetSdk` 36 (Android 16), exigido por Play | Hecho |
-| `version: 2.1.0+2` | Hecho (ver supuesto en Paso 2) |
+| `version: 2.2.0+3` | Hecho (ver supuesto en Paso 2) |
 | **Subir a pruebas internas y verificar** | **Pendiente — tú** |
 
 ## Paso 1 — Rescatar el keystore de EAS ✅
@@ -328,15 +330,18 @@ que se desbordaba con textos largos) y el otro no: un
 
 ## Paso 2 — Confirmar el versionCode ✅ (con un supuesto)
 
-`pubspec.yaml` quedó en `version: 2.1.0+2`, y el binario sale con
-`versionName 2.1.0` / `versionCode 2`.
+`pubspec.yaml` quedó en `version: 2.2.0+3`, y el binario sale con
+`versionName 2.2.0` / `versionCode 3`. La migración salió como `2.1.0+2`; la
+2.2.0 suma el clip guardado, las notas y el visor. Si la 2.1.0+2 nunca llegó a
+publicarse no pasa nada: Play sólo exige que el código suba, no que vaya de a
+uno.
 
 Son dos números distintos y sólo uno le importa a Play:
 
 | | Qué es | Valor |
 |---|---|---|
-| `versionName` | El texto que se ve en Play y en "Acerca de". No lo compara nadie. | `2.1.0` |
-| `versionCode` | Entero que Play usa para saber qué es más nuevo. **Debe subir siempre.** | `2` |
+| `versionName` | El texto que se ve en Play y en "Acerca de". No lo compara nadie. | `2.2.0` |
+| `versionCode` | Entero que Play usa para saber qué es más nuevo. **Debe subir siempre.** | `3` |
 
 La última versión publicada fue la **1.1** — ese es un versionName, no puede ser
 un versionCode porque los códigos son enteros. Su versionCode era **1**: el
@@ -384,6 +389,37 @@ misma firma) y no como app nueva. Recién ahí promuévela a producción.
 
 Ya no necesitas EAS Build: `flutter build appbundle` corre en local. Si quieres
 CI, Codemagic o GitHub Actions cubren el mismo rol.
+
+### R8: el aviso de "optimización del código DEX"
+
+Play Console avisó *"La optimización del código DEX está por debajo de nuestro
+umbral — Ofuscación (1%)"*, con la advertencia de que menos de 25% en cualquier
+categoría puede afectar la visibilidad de la app. La causa era el
+`build.gradle.kts` de la plantilla: `isMinifyEnabled = false` e
+`isShrinkResources = false`, o sea R8 apagado. Nadie lo había apagado a
+propósito; venía así desde el primer commit.
+
+Desde la 2.2.0 el release pasa por R8, que achica, optimiza y ofusca el código
+Java/Kotlin (plugins y embedding de Flutter). El código Dart no entra en esa
+cuenta: va compilado a código nativo aparte.
+
+- **Reglas.** Cada plugin trae las suyas (image_cropper para uCrop y OkHttp,
+  `jni` para el puente de `path_provider`, media3 para `video_player`) y el
+  plugin de Gradle de Flutter suma las del embedding.
+  [`proguard-rules.pro`](android/app/proguard-rules.pro) queda casi vacío y dice
+  qué va ahí si un plugin nuevo lo necesita.
+- **`path_provider` usa JNI**, que busca clases por nombre: justo lo que R8 puede
+  romper al renombrar. Se revisó que sólo llama a clases del sistema
+  (`Context`, `Environment`, `File`), que no se renombran.
+- **Hay que probar el release, no el debug.** R8 sólo corre en release, así que
+  un bug de ofuscación no aparece con `flutter run`. Antes de subir:
+  `flutter build apk --release` y recorrer buscar, recortar, compartir hacia la
+  app, historial y el visor del clip.
+- **Stack traces legibles.** Con el código ofuscado, los errores de Java en Play
+  Console salen con nombres como `a.b.c`. El mapeo queda en
+  `build/app/outputs/mapping/release/mapping.txt`; el `.aab` lo lleva adentro y
+  Play Console lo toma de ahí. Si en *Explorador de App Bundle > Descargas* no
+  aparece el archivo de desofuscación, se sube a mano.
 
 ## Equivalencias de dependencias
 
@@ -497,7 +533,9 @@ otra cosa.
 `HistoryView.js` y `SettingsView.js` sólo mostraban "Función no disponible".
 Ahora las dos pantallas hacen algo, y no hay backend detrás: todo vive en
 `<datos de la app>/historial/` — un `index.json` con los resultados y una copia
-de cada imagen buscada. Nada sale del teléfono.
+de cada imagen buscada, y en `historial/escenas/` el clip y las miniaturas (ver
+"El clip se guarda con la búsqueda"). La app no sube nada de esto; lo único que
+lo saca del teléfono es el respaldo del sistema (ver "Respaldo de Android").
 
 - **Guardar es automático** (se apaga en Configuración). Antes era opt-in: había
   que acordarse de tocar el marcador. El problema es que el historial es lo que
@@ -518,7 +556,15 @@ de cada imagen buscada. Nada sale del teléfono.
   "gochiusa" encuentra *Gochuumon wa Usagi desu ka??*) y por nombre de archivo.
   Ignora tildes y puntuación, así que "rezero" encuentra *Re:ZERO*. Mira todas
   las coincidencias de cada búsqueda, no sólo la principal: si la buena era la
-  tercera de la lista, buscarla por su nombre encuentra igual la entrada.
+  tercera de la lista, buscarla por su nombre encuentra igual la entrada. También
+  busca en las notas.
+- **Cada búsqueda guardada puede llevar una nota** ("la canción del ending",
+  "para recomendársela a alguien"). El clip dice *qué* escena era; la nota dice
+  *para qué* se guardó, que es lo que se olvida. Se escribe desde la pantalla
+  del resultado, se ve en la lista del historial y sobrevive a "Buscar de
+  nuevo". Anotar algo en una búsqueda sin guardar la guarda.
+- **La lista muestra la escena**, con una marca de ▶ si su clip quedó guardado.
+  Si no hay miniatura guardada (búsquedas viejas), muestra la imagen buscada.
 
 Detalle no obvio: en disco se guarda **el nombre** del archivo de imagen, no su
 ruta absoluta. En iOS el contenedor de la app cambia de UUID entre
@@ -585,7 +631,7 @@ que recuerda por qué se guardó.
 
 Por eso, apenas una búsqueda queda guardada (autoguardado, marcador, o al abrir
 una entrada vieja a la que le falte), `HistoryService.saveMedia` baja a
-`historial/` el clip de la coincidencia principal (el mismo `size=l` con audio
+`historial/escenas/` el clip de la coincidencia principal (el mismo `size=l` con audio
 que se reproduce) y la miniatura de cada coincidencia. Corre en segundo plano y
 no demora la pantalla del resultado; si las URLs ya caducaron, falla callado y
 la pantalla sigue usando las URLs como antes.
@@ -605,6 +651,58 @@ la pantalla sigue usando las URLs como antes.
 - **El índice se escribe entero o no se escribe.** Primero a `index.json.tmp` y
   después se renombra encima: si la app se cerrara a mitad de una escritura, un
   índice cortado se descartaría con todo el historial adentro.
+- **Copias que desaparecen.** Si el índice anota una copia cuyo archivo ya no
+  está (lo que deja restaurar un respaldo de Android), al abrir la entrada se
+  quita del índice y se intenta bajar de nuevo; si la URL caducó, la entrada
+  queda sin la marca de ▶ en vez de prometer un clip que no hay.
+
+### Respaldo de Android
+
+Sin reglas propias, Android respalda en la cuenta de Google del usuario todo lo
+que hay en los datos de la app (si el usuario tiene el respaldo activado, que es
+lo habitual). El historial vive en `app_flutter/` —`path_provider` usa
+`getDir("flutter")`—, que entra en ese respaldo. O sea que hasta la 2.1.0 el
+historial **sí** volvía al reinstalar, aunque la pantalla de Configuración
+dijera lo contrario.
+
+El respaldo en la nube tiene un **tope de 25 MB por app**, y si se pasa, Android
+no respalda *nada*: ni el historial ni `ajustes.json`. Con un clip por búsqueda
+guardada, el tope se pasa rápido.
+
+Por eso `historial/escenas/` queda fuera, con dos archivos porque Android cambió
+el formato:
+
+- [`res/xml/data_extraction_rules.xml`](android/app/src/main/res/xml/data_extraction_rules.xml)
+  para Android 12 en adelante: excluye las escenas sólo del respaldo en la nube;
+  el traspaso directo entre teléfonos no tiene tope y las lleva.
+- [`res/xml/backup_rules.xml`](android/app/src/main/res/xml/backup_rules.xml)
+  para Android 11 y anteriores, donde la regla vale para los dos casos.
+
+El índice, las imágenes buscadas y los ajustes siguen respaldándose: pesan poco y
+son lo que permite reconocer una imagen ya buscada sin gastar cuota. El texto de
+Configuración ahora dice que el respaldo del sistema es lo único que lo saca del
+teléfono.
+
+Para probarlo: `adb shell bmgr backupnow com.shindou_astrea.itsukiengine` y
+mirar en el logcat que no aparezca `Quota exceeded`.
+
+### El clip a pantalla completa
+
+Tocar el clip, o el botón ⛶ al lado del altavoz, lo abre a pantalla completa
+con pausa, barra para adelantar y volver, sonido y **compartir**. La app vive en
+vertical, pero el visor deja girar el teléfono mientras está abierto y vuelve a
+vertical al cerrarse.
+
+- **Usa el mismo reproductor que la vista previa.** El clip sigue desde donde
+  iba, con el sonido como estaba, y no se vuelve a pedir a trace.moe. Por lo
+  mismo, el visor no lo libera al cerrarse.
+- **Compartir** (`share_plus`) manda el clip con un nombre legible ("Bocchi the
+  Rock - ep 3 - 03m04.mp4", no el UUID de la copia) y un texto con serie,
+  episodio y minuto, que WhatsApp y Telegram ponen como mensaje. Sale de la copia
+  guardada; si no la hay, lo baja en el momento, y si la URL ya caducó, lo
+  dice. Para guardarlo en la galería se elige Google Fotos o Archivos en la hoja
+  de compartir: no hay botón propio, porque escribir en la galería pide permisos
+  de almacenamiento en Android 9 y anteriores.
 
 ### De dónde sale la imagen
 
@@ -711,6 +809,10 @@ Ahora:
 - **iOS no recibe imágenes compartidas.** Falta la *Share Extension*, que se
   crea desde Xcode (target nuevo + app group) y no se puede escribir desde el
   proyecto Flutter. El lado Dart ya está.
-- **El historial no se sincroniza ni se respalda.** Vive sólo en el teléfono:
-  si se desinstala la app, se va. Es una decisión, no un olvido — no hay
-  backend y agregarlo traería de vuelta lo que se acaba de sacar.
+- **El historial no se sincroniza.** No hay backend, y agregarlo traería de
+  vuelta lo que se acaba de sacar. Lo que sí hay es el respaldo del propio
+  Android (ver "Respaldo de Android"): al reinstalar vuelven las búsquedas, sin
+  sus clips.
+- **iCloud respalda las escenas.** En iOS no hay tope como el de Android, así
+  que no se excluyen; dejarlas fuera exige marcar la carpeta con
+  `NSURLIsExcludedFromBackupKey` desde código nativo.
